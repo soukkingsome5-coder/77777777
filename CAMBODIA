@@ -23,6 +23,7 @@ local Settings = {
 }
 
 local IgnoredPlayers = {}
+local FriendCache = {} -- Cache ตรวจจับสถานะเพื่อน Real-time
 
 -- ========== การตั้งค่า ESP ==========
 local ESP_Settings = {
@@ -38,6 +39,7 @@ local ESP_Settings = {
 
 local ESP_Storage = {}
 local Highlight_Storage = {}
+local ItemESP_Storage = {}
 
 -- ========== รายชื่อไอเท็มที่ไม่ต้องการให้แสดง (Blacklist) ==========
 local BlacklistKeywords = {
@@ -56,6 +58,20 @@ local function isBlacklisted(itemName)
     return false
 end
 
+-- ========== ระบบเช็กเพื่อน Real-time ==========
+local function IsFriend(plr)
+    if not plr or plr == LocalPlayer then return false end
+    if FriendCache[plr.UserId] ~= nil then
+        return FriendCache[plr.UserId]
+    end
+    local isFriend = false
+    pcall(function()
+        isFriend = LocalPlayer:IsFriendsWith(plr.UserId)
+    end)
+    FriendCache[plr.UserId] = isFriend
+    return isFriend
+end
+
 -- ========== การตั้งค่า Auto Farm ==========
 local AutoFarmEnabled = false       -- จกปูน
 local AutoComputerEnabled = false   -- ฟาร์มคอม
@@ -72,8 +88,8 @@ end)
 if not WindUI then return end
 
 -- กำหนด Asset ID หลักและ Asset ID สำรองสำหรับรูปไอคอน
-local PrimaryIcon = "rbxassetid://10723374244" -- Flag / Custom Icon Asset
-local FallbackIcon = "rbxassetid://6031075931" -- Default Shield/Star Icon
+local PrimaryIcon = "rbxassetid://10723374244"
+local FallbackIcon = "rbxassetid://6031075931"
 
 local Window = WindUI:CreateWindow({
     Title = "กูเป็นใครv2",
@@ -141,7 +157,9 @@ local function GetClosestAimPart()
         if plr == LocalPlayer then continue end
         if not plr.Character then continue end
         if IgnoredPlayers[plr.Name] then continue end
-        if Settings.IgnoreFriends and LocalPlayer:IsFriendsWith(plr.UserId) then continue end
+        
+        -- ตรวจสอบเพื่อนแบบ Auto Real-time
+        if Settings.IgnoreFriends and IsFriend(plr) then continue end
         
         local char = plr.Character
         local hum = char:FindFirstChildOfClass("Humanoid")
@@ -191,14 +209,41 @@ if success and ProjectileHandler and ProjectileHandler.SimulateProjectile then
 end
 
 -- ========== ESP Functions ==========
+local function ClearAllESP()
+    for plr, components in pairs(ESP_Storage) do
+        for _, obj in pairs(components) do
+            pcall(function() obj.Visible = false end)
+            pcall(function() obj:Remove() end)
+        end
+    end
+    table.clear(ESP_Storage)
+
+    for plr, hl in pairs(Highlight_Storage) do
+        pcall(function() hl:Destroy() end)
+    end
+    table.clear(Highlight_Storage)
+
+    for plr, gui in pairs(ItemESP_Storage) do
+        pcall(function() gui:Destroy() end)
+    end
+    table.clear(ItemESP_Storage)
+end
+
 local function RemoveESP(plr)
     if ESP_Storage[plr] then
-        for _, obj in pairs(ESP_Storage[plr]) do pcall(function() obj:Remove() end) end
+        for _, obj in pairs(ESP_Storage[plr]) do 
+            pcall(function() obj.Visible = false end)
+            pcall(function() obj:Remove() end) 
+        end
         ESP_Storage[plr] = nil
     end
     if Highlight_Storage[plr] then
         pcall(function() Highlight_Storage[plr]:Destroy() end)
         Highlight_Storage[plr] = nil
+    end
+    if ItemESP_Storage[plr] then
+        pcall(function() ItemESP_Storage[plr]:Destroy() end)
+        ItemESP_Storage[plr] = nil
     end
 end
 
@@ -222,86 +267,79 @@ local function CreateESP(plr)
     ESP_Storage[plr] = components
 end
 
--- ========== ระบบ Item ESP ใต้เท้า ==========
-local function CreateItemESP(player)
-    if player == LocalPlayer then return end
-
-    local function setupCharacter(character)
-        local root = character:WaitForChild("HumanoidRootPart", 5)
-        if not root then return end
-
-        if root:FindFirstChild("InventoryESP") then root.InventoryESP:Destroy() end
-
-        local itemGui = Instance.new("BillboardGui")
-        itemGui.Name = "InventoryESP"
-        itemGui.Adornee = root
-        itemGui.Size = UDim2.new(0, 200, 0, 20)
-        itemGui.StudsOffset = Vector3.new(0, -3.2, 0)
-        itemGui.AlwaysOnTop = true
-
-        local textLabel = Instance.new("TextLabel")
-        textLabel.Size = UDim2.new(1, 0, 1, 0)
-        textLabel.BackgroundTransparency = 1
-        textLabel.TextColor3 = Color3.fromRGB(0, 255, 127)
-        textLabel.TextStrokeTransparency = 0.3
-        textLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-        textLabel.TextSize = 6
-        textLabel.TextYAlignment = Enum.TextYAlignment.Center
-        textLabel.Parent = itemGui
-        itemGui.Parent = root
-
-        local function refreshItems()
-            if not ESP_Settings.ItemESP then
-                textLabel.Text = ""
-                return
-            end
-
-            local items = {}
-            local backpack = player:FindFirstChild("Backpack")
-            if backpack then
-                for _, item in ipairs(backpack:GetChildren()) do
-                    if item:IsA("Tool") and not isBlacklisted(item.Name) then
-                        table.insert(items, item.Name)
-                    end
-                end
-            end
-
-            for _, item in ipairs(character:GetChildren()) do
-                if item:IsA("Tool") and not isBlacklisted(item.Name) then
-                    table.insert(items, "[" .. item.Name .. "]")
-                end
-            end
-
-            if #items > 0 then
-                textLabel.Text = table.concat(items, ", ")
-            else
-                textLabel.Text = ""
+-- ========== ระบบ Item ESP แบบ Real-time ==========
+local function GetPlayerInventoryText(player)
+    local items = {}
+    
+    local backpack = player:FindFirstChild("Backpack")
+    if backpack then
+        for _, item in ipairs(backpack:GetChildren()) do
+            if item:IsA("Tool") and not isBlacklisted(item.Name) then
+                table.insert(items, item.Name)
             end
         end
-
-        refreshItems()
-
-        task.spawn(function()
-            local backpack = player:WaitForChild("Backpack", 5)
-            if backpack then
-                backpack.ChildAdded:Connect(refreshItems)
-                backpack.ChildRemoved:Connect(refreshItems)
-            end
-        end)
-        character.ChildAdded:Connect(refreshItems)
-        character.ChildRemoved:Connect(refreshItems)
     end
 
-    if player.Character then setupCharacter(player.Character) end
-    player.CharacterAdded:Connect(setupCharacter)
+    local character = player.Character
+    if character then
+        for _, item in ipairs(character:GetChildren()) do
+            if item:IsA("Tool") and not isBlacklisted(item.Name) then
+                table.insert(items, "[" .. item.Name .. "]")
+            end
+        end
+    end
+
+    if #items > 0 then
+        return table.concat(items, ", ")
+    end
+    return ""
 end
 
-for _, player in ipairs(Players:GetPlayers()) do
-    if player ~= LocalPlayer then CreateItemESP(player) end
+local function UpdateItemESP(player)
+    if not ESP_Settings.Enabled or not ESP_Settings.ItemESP then
+        if ItemESP_Storage[player] then
+            ItemESP_Storage[player]:Destroy()
+            ItemESP_Storage[player] = nil
+        end
+        return
+    end
+
+    local character = player.Character
+    if not character then return end
+    local root = character:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+
+    local gui = ItemESP_Storage[player]
+    if not gui or gui.Parent ~= root then
+        if gui then gui:Destroy() end
+        
+        gui = Instance.new("BillboardGui")
+        gui.Name = "InventoryESP"
+        gui.Size = UDim2.new(0, 200, 0, 20)
+        gui.StudsOffset = Vector3.new(0, -3.2, 0)
+        gui.AlwaysOnTop = true
+
+        local label = Instance.new("TextLabel")
+        label.Name = "ItemLabel"
+        label.Size = UDim2.new(1, 0, 1, 0)
+        label.BackgroundTransparency = 1
+        label.TextColor3 = Color3.fromRGB(0, 255, 127)
+        label.TextStrokeTransparency = 0.3
+        label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+        label.TextSize = 10
+        label.TextYAlignment = Enum.TextYAlignment.Center
+        label.Parent = gui
+
+        gui.Adornee = root
+        gui.Parent = root
+        ItemESP_Storage[player] = gui
+    end
+
+    local label = gui:FindFirstChild("ItemLabel")
+    if label then
+        label.Text = GetPlayerInventoryText(player)
+    end
 end
-Players.PlayerAdded:Connect(function(player)
-    if player ~= LocalPlayer then CreateItemESP(player) end
-end)
 
 -- RenderStepped Update (Snapline & ESP)
 RunService.RenderStepped:Connect(function()
@@ -326,17 +364,24 @@ RunService.RenderStepped:Connect(function()
         Snapline.Visible = false
     end
 
-    -- Update ESP
+    -- Update ESP Loop
+    if not ESP_Settings.Enabled then
+        if next(ESP_Storage) or next(ItemESP_Storage) then ClearAllESP() end
+        return
+    end
+
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr == LocalPlayer then continue end
         if not ESP_Storage[plr] then CreateESP(plr) end
+
+        UpdateItemESP(plr)
 
         local esp = ESP_Storage[plr]
         local char = plr.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso"))
 
-        if ESP_Settings.Enabled and char and hum and hum.Health > 0 and root then
+        if char and hum and hum.Health > 0 and root then
             local pos, onScreen = Camera:WorldToViewportPoint(root.Position)
             if onScreen and pos.Z > 0 then
                 local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
@@ -386,7 +431,10 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
-Players.PlayerRemoving:Connect(RemoveESP)
+Players.PlayerRemoving:Connect(function(plr)
+    RemoveESP(plr)
+    FriendCache[plr.UserId] = nil
+end)
 
 -- ========== Logic สำหรับ Auto Farm ทั่วไป ==========
 local function IsNPC(part)
@@ -766,12 +814,15 @@ CombatTab:Toggle({Title = "Target Snapline (เส้นล็อกเป้า
 CombatTab:Slider({Title = "FOV Radius", Value = {Min = 20, Max = 800, Default = 130}, Callback = function(v) Settings.FOV = v end})
 CombatTab:Dropdown({Title = "Aim Part", Values = {"Head", "HumanoidRootPart"}, Callback = function(v) Settings.AimPart = v end})
 CombatTab:Toggle({Title = "Team Check", Callback = function(v) Settings.TeamCheck = v end})
-CombatTab:Toggle({Title = "Ignore Friends", Default = true, Callback = function(v) Settings.IgnoreFriends = v end})
+CombatTab:Toggle({Title = "Ignore Friends (ไม่ล็อกเพื่อน)", Default = true, Callback = function(v) Settings.IgnoreFriends = v end})
 
 local function GetPlayerList()
     local names = {}
     for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer then table.insert(names, plr.Name) end
+        if plr ~= LocalPlayer then 
+            local friendTag = IsFriend(plr) and " [Friend]" or ""
+            table.insert(names, plr.Name .. friendTag) 
+        end
     end
     return names
 end
@@ -784,22 +835,51 @@ local BlacklistDropdown = CombatTab:Dropdown({
     Callback = function(selected)
         IgnoredPlayers = {}
         if typeof(selected) == "table" then
-            for name, isSelected in pairs(selected) do
-                if isSelected then IgnoredPlayers[name] = true end
+            for rawName, isSelected in pairs(selected) do
+                if isSelected then 
+                    local cleanName = rawName:gsub(" %[%w+%]","")
+                    IgnoredPlayers[cleanName] = true 
+                end
             end
         end
     end
 })
 
 local function RefreshPlayerDropdown()
-    if BlacklistDropdown and BlacklistDropdown.SetValues then BlacklistDropdown:SetValues(GetPlayerList()) end
+    if BlacklistDropdown and BlacklistDropdown.SetValues then 
+        BlacklistDropdown:SetValues(GetPlayerList()) 
+    end
 end
 
-Players.PlayerAdded:Connect(RefreshPlayerDropdown)
+-- ดักอัปเดตรายชื่อ Real-time
+Players.PlayerAdded:Connect(function(plr)
+    IsFriend(plr)
+    RefreshPlayerDropdown()
+end)
 Players.PlayerRemoving:Connect(RefreshPlayerDropdown)
 
+-- Loop คอยอัปเดตดร็อปดาวน์และแคชผู้เล่นอัตโนมัติทุกๆ 3 วินาที
+task.spawn(function()
+    while task.wait(3) do
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer then
+                IsFriend(plr)
+            end
+        end
+        RefreshPlayerDropdown()
+    end
+end)
+
 -- Visuals UI
-VisualTab:Toggle({Title = "Enable Master ESP", Callback = function(v) ESP_Settings.Enabled = v end})
+VisualTab:Toggle({
+    Title = "Enable Master ESP", 
+    Callback = function(v) 
+        ESP_Settings.Enabled = v 
+        if not v then
+            ClearAllESP()
+        end
+    end
+})
 VisualTab:Toggle({Title = "Item ESP Under Feet (ดูไอเท็มใต้เท้า)", Callback = function(v) ESP_Settings.ItemESP = v end})
 VisualTab:Toggle({Title = "Box ESP", Callback = function(v) ESP_Settings.Box = v end})
 VisualTab:Toggle({Title = "Name ESP", Callback = function(v) ESP_Settings.Name = v end})
