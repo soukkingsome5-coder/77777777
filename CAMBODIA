@@ -79,7 +79,7 @@ local Window = WindUI:CreateWindow({
     Title = "กูเป็นใครv2",
     Icon = PrimaryIcon,
     Author = "Custom Silent Aim + ESP + Multi-Farm",
-    Size = UDim2.fromOffset(580, 520),
+    Size = UDim2.fromOffset(420, 340), -- ปรับขนาดให้เล็กลงพอดีกับหน้าจอมือถือ
     Theme = "Dark",
     Transparent = true,
     Resizable = true,
@@ -228,7 +228,6 @@ local function CreatePlayerESP(player)
     gui.StudsOffset = Vector3.new(0, 2.5, 0)
     gui.AlwaysOnTop = true
 
-    -- Box กรอบสี่เหลี่ยมรอบตัว (จำลองด้วย Frame ขอบขาว)
     local boxFrame = Instance.new("Frame")
     boxFrame.Name = "BoxFrame"
     boxFrame.Size = UDim2.new(0, 60, 0, 80)
@@ -242,7 +241,6 @@ local function CreatePlayerESP(player)
     stroke.Color = Color3.fromRGB(255, 255, 255)
     stroke.Parent = boxFrame
 
-    -- Name Label
     local nameLabel = Instance.new("TextLabel")
     nameLabel.Name = "NameLabel"
     nameLabel.Size = UDim2.new(1, 0, 0, 20)
@@ -254,7 +252,6 @@ local function CreatePlayerESP(player)
     nameLabel.Visible = ESP_Settings.Name
     nameLabel.Parent = gui
 
-    -- Distance Label
     local distLabel = Instance.new("TextLabel")
     distLabel.Name = "DistLabel"
     distLabel.Size = UDim2.new(1, 0, 0, 18)
@@ -266,7 +263,6 @@ local function CreatePlayerESP(player)
     distLabel.Visible = ESP_Settings.Distance
     distLabel.Parent = gui
 
-    -- Health Bar Frame
     local healthBg = Instance.new("Frame")
     healthBg.Name = "HealthBg"
     healthBg.Size = UDim2.new(0, 4, 0, 80)
@@ -298,7 +294,7 @@ local function GetPlayerInventoryText(player)
             if item:IsA("Tool") and not isBlacklisted(item.Name) then
                 table.insert(items, item.Name)
                 count = count + 1
-                if count >= 3 then break end -- ป้องกันข้อความยาวเกินไป
+                if count >= 3 then break end
             end
         end
     end
@@ -803,7 +799,7 @@ end
 
 local BlacklistDropdown = CombatTab:Dropdown({
     Title = "Ignore Selected Players",
-    Desc = "เลือกผู้เล่นที่ไม่ต้องการให้ล็อกใส่ (อัปเดตอัตโนมัติ)",
+    Desc = "เลือกผู้เล่นที่ไม่ต้องการให้ล็อกใส่",
     Multi = true,
     Values = GetPlayerList(),
     Callback = function(selected)
@@ -848,7 +844,7 @@ VisualTab:Toggle({
         if not v then ClearAllESP() end
     end
 })
-VisualTab:Toggle({Title = "Item ESP Under Feet (ดูไอเท็มใต้เท้า)", Callback = function(v) ESP_Settings.ItemESP = v end})
+VisualTab:Toggle({Title = "Item ESP Under Feet", Callback = function(v) ESP_Settings.ItemESP = v end})
 VisualTab:Toggle({Title = "Box ESP", Callback = function(v) ESP_Settings.Box = v end})
 VisualTab:Toggle({Title = "Name ESP", Callback = function(v) ESP_Settings.Name = v end})
 VisualTab:Toggle({Title = "Health Bar ESP", Callback = function(v) ESP_Settings.Health = v end})
@@ -856,11 +852,11 @@ VisualTab:Toggle({Title = "Distance ESP", Callback = function(v) ESP_Settings.Di
 VisualTab:Toggle({Title = "Chams Highlight ESP", Callback = function(v) ESP_Settings.Highlight = v end})
 
 -- Auto Farm UI
-FarmTab:Toggle({Title = "Auto Delivery Farm (รับ-ส่งงานเดินบนพื้น)", Callback = function(v) AutoDeliveryEnabled = v end})
+FarmTab:Toggle({Title = "Auto Delivery Farm", Callback = function(v) AutoDeliveryEnabled = v end})
 FarmTab:Toggle({Title = "Auto Farm Cement (จกปูน)", Callback = function(v) AutoFarmEnabled = v end})
 FarmTab:Toggle({Title = "Auto Farm Computer (ฟาร์มคอม)", Callback = function(v) AutoComputerEnabled = v end})
 FarmTab:Toggle({Title = "Auto Plastering Farm (ฉาบปูน)", Callback = function(v) AutoPlasterEnabled = v end})
-FarmTab:Toggle({Title = "Speed Walk 22 (ความเร็วเดิน)", Callback = function(v) 
+FarmTab:Toggle({Title = "Speed Walk 22", Callback = function(v) 
     SpeedEnabled = v 
     if not v and LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") then
         LocalPlayer.Character.Humanoid.WalkSpeed = 16
