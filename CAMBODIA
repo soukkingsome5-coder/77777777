@@ -99,7 +99,7 @@ pcall(function()
     end
 end)
 
--- Drawing Components (FOV & Snapline - ป้องกันการสร้างซ้ำและลดอาการหน่วงบนมือถือ/iPad)
+-- Drawing Components (FOV & Snapline)
 local FOVCircle = Drawing.new("Circle")
 FOVCircle.Color = Color3.fromRGB(255, 255, 255)
 FOVCircle.Thickness = 1.5
@@ -254,6 +254,7 @@ end
 local function GetPlayerInventoryText(player)
     local items = {}
     
+    -- ดึงจาก Backpack
     local backpack = player:FindFirstChild("Backpack")
     if backpack then
         for _, item in ipairs(backpack:GetChildren()) do
@@ -263,6 +264,7 @@ local function GetPlayerInventoryText(player)
         end
     end
 
+    -- ดึงจากมือ (Character)
     local character = player.Character
     if character then
         for _, item in ipairs(character:GetChildren()) do
@@ -324,7 +326,7 @@ local function UpdateItemESP(player)
     end
 end
 
--- RenderStepped Update (ลดภาระการประมวลผลบนมือถือ/iPad ด้วยการเช็คเงื่อนไขที่รวดเร็วขึ้น)
+-- RenderStepped Update (Snapline & ESP)
 RunService.RenderStepped:Connect(function()
     if Settings.Enabled then
         FOVCircle.Position = GetAimReference()
@@ -339,20 +341,15 @@ RunService.RenderStepped:Connect(function()
                     Snapline.From = GetAimReference()
                     Snapline.To = Vector2.new(pos.X, pos.Y)
                     Snapline.Visible = true
-                else 
-                    Snapline.Visible = false 
-                end
-            else 
-                Snapline.Visible = false 
-            end
-        else 
-            Snapline.Visible = false 
-        end
+                else Snapline.Visible = false end
+            else Snapline.Visible = false end
+        else Snapline.Visible = false end
     else
         FOVCircle.Visible = false
         Snapline.Visible = false
     end
 
+    -- Update ESP Loop
     if not ESP_Settings.Enabled then
         if next(ESP_Storage) or next(ItemESP_Storage) then ClearAllESP() end
         return
@@ -362,6 +359,7 @@ RunService.RenderStepped:Connect(function()
         if plr == LocalPlayer then continue end
         if not ESP_Storage[plr] then CreateESP(plr) end
 
+        -- อัปเดต Item ESP Real-time
         UpdateItemESP(plr)
 
         local esp = ESP_Storage[plr]
@@ -747,6 +745,7 @@ task.spawn(function()
     end
 end)
 
+-- Loop สำหรับ Delivery Farm
 task.spawn(function()
     while true do
         task.wait(0.3)
@@ -816,22 +815,15 @@ local BlacklistDropdown = CombatTab:Dropdown({
     Callback = function(selected)
         IgnoredPlayers = {}
         if typeof(selected) == "table" then
-            -- รองรับโครงสร้างข้อมูลที่ WindUI ส่งกลับมา (ทั้งแบบ Array หรือ Dictionary)
-            for key, value in pairs(selected) do
-                if type(key) == "string" and value == true then
-                    IgnoredPlayers[key] = true
-                elseif type(value) == "string" then
-                    IgnoredPlayers[value] = true
-                end
+            for name, isSelected in pairs(selected) do
+                if isSelected then IgnoredPlayers[name] = true end
             end
         end
     end
 })
 
 local function RefreshPlayerDropdown()
-    if BlacklistDropdown and BlacklistDropdown.SetValues then 
-        BlacklistDropdown:SetValues(GetPlayerList()) 
-    end
+    if BlacklistDropdown and BlacklistDropdown.SetValues then BlacklistDropdown:SetValues(GetPlayerList()) end
 end
 
 Players.PlayerAdded:Connect(RefreshPlayerDropdown)
