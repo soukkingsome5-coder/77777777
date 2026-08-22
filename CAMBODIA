@@ -23,7 +23,6 @@ local Settings = {
 }
 
 local IgnoredPlayers = {}
-local FriendCache = {} -- Cache ตรวจจับสถานะเพื่อน Real-time
 
 -- ========== การตั้งค่า ESP ==========
 local ESP_Settings = {
@@ -56,20 +55,6 @@ local function isBlacklisted(itemName)
         end
     end
     return false
-end
-
--- ========== ระบบเช็กเพื่อน Real-time ==========
-local function IsFriend(plr)
-    if not plr or plr == LocalPlayer then return false end
-    if FriendCache[plr.UserId] ~= nil then
-        return FriendCache[plr.UserId]
-    end
-    local isFriend = false
-    pcall(function()
-        isFriend = LocalPlayer:IsFriendsWith(plr.UserId)
-    end)
-    FriendCache[plr.UserId] = isFriend
-    return isFriend
 end
 
 -- ========== การตั้งค่า Auto Farm ==========
@@ -157,9 +142,7 @@ local function GetClosestAimPart()
         if plr == LocalPlayer then continue end
         if not plr.Character then continue end
         if IgnoredPlayers[plr.Name] then continue end
-        
-        -- ตรวจสอบเพื่อนแบบ Auto Real-time
-        if Settings.IgnoreFriends and IsFriend(plr) then continue end
+        if Settings.IgnoreFriends and LocalPlayer:IsFriendsWith(plr.UserId) then continue end
         
         local char = plr.Character
         local hum = char:FindFirstChildOfClass("Humanoid")
@@ -364,7 +347,6 @@ RunService.RenderStepped:Connect(function()
         Snapline.Visible = false
     end
 
-    -- Update ESP Loop
     if not ESP_Settings.Enabled then
         if next(ESP_Storage) or next(ItemESP_Storage) then ClearAllESP() end
         return
@@ -431,10 +413,7 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
-Players.PlayerRemoving:Connect(function(plr)
-    RemoveESP(plr)
-    FriendCache[plr.UserId] = nil
-end)
+Players.PlayerRemoving:Connect(RemoveESP)
 
 -- ========== Logic สำหรับ Auto Farm ทั่วไป ==========
 local function IsNPC(part)
@@ -814,14 +793,14 @@ CombatTab:Toggle({Title = "Target Snapline (เส้นล็อกเป้า
 CombatTab:Slider({Title = "FOV Radius", Value = {Min = 20, Max = 800, Default = 130}, Callback = function(v) Settings.FOV = v end})
 CombatTab:Dropdown({Title = "Aim Part", Values = {"Head", "HumanoidRootPart"}, Callback = function(v) Settings.AimPart = v end})
 CombatTab:Toggle({Title = "Team Check", Callback = function(v) Settings.TeamCheck = v end})
-CombatTab:Toggle({Title = "Ignore Friends (ไม่ล็อกเพื่อน)", Default = true, Callback = function(v) Settings.IgnoreFriends = v end})
+CombatTab:Toggle({Title = "Ignore Friends", Default = true, Callback = function(v) Settings.IgnoreFriends = v end})
 
+-- ฟังก์ชันดึงรายชื่อผู้เล่นทั้งหมดในเซิร์ฟเวอร์แบบ Real-time
 local function GetPlayerList()
     local names = {}
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= LocalPlayer then 
-            local friendTag = IsFriend(plr) and " [Friend]" or ""
-            table.insert(names, plr.Name .. friendTag) 
+            table.insert(names, plr.Name) 
         end
     end
     return names
@@ -829,45 +808,48 @@ end
 
 local BlacklistDropdown = CombatTab:Dropdown({
     Title = "Ignore Selected Players",
-    Desc = "เลือกผู้เล่นที่ไม่ต้องการให้ล็อกใส่",
+    Desc = "เลือกผู้เล่นที่ไม่ต้องการให้ล็อกใส่ (อัปเดตอัตโนมัติ)",
     Multi = true,
     Values = GetPlayerList(),
     Callback = function(selected)
         IgnoredPlayers = {}
         if typeof(selected) == "table" then
-            for rawName, isSelected in pairs(selected) do
+            for name, isSelected in pairs(selected) do
                 if isSelected then 
-                    local cleanName = rawName:gsub(" %[%w+%]","")
-                    IgnoredPlayers[cleanName] = true 
+                    IgnoredPlayers[name] = true 
                 end
             end
         end
     end
 })
 
-local function RefreshPlayerDropdown()
-    if BlacklistDropdown and BlacklistDropdown.SetValues then 
-        BlacklistDropdown:SetValues(GetPlayerList()) 
+-- ฟังก์ชันสำหรับสั่งให้ Dropdown รีเฟรชรายการผู้เล่นแบบ Real-time
+local function UpdateDropdownList()
+    if BlacklistDropdown then
+        local newList = GetPlayerList()
+        if BlacklistDropdown.SetValues then
+            BlacklistDropdown:SetValues(newList)
+        elseif BlacklistDropdown.Refresh then
+            BlacklistDropdown:Refresh(newList)
+        elseif BlacklistDropdown.Update then
+            BlacklistDropdown:Update(newList)
+        end
     end
 end
 
--- ดักอัปเดตรายชื่อ Real-time
-Players.PlayerAdded:Connect(function(plr)
-    IsFriend(plr)
-    RefreshPlayerDropdown()
+-- เมื่อมีคนเข้าหรือออก ให้ทำคำสั่งอัปเดต Dropdown ทันที
+Players.PlayerAdded:Connect(function(player)
+    task.wait(0.5)
+    UpdateDropdownList()
 end)
-Players.PlayerRemoving:Connect(RefreshPlayerDropdown)
 
--- Loop คอยอัปเดตดร็อปดาวน์และแคชผู้เล่นอัตโนมัติทุกๆ 3 วินาที
-task.spawn(function()
-    while task.wait(3) do
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if plr ~= LocalPlayer then
-                IsFriend(plr)
-            end
-        end
-        RefreshPlayerDropdown()
+Players.PlayerRemoving:Connect(function(player)
+    -- ลบชื่อคนที่ออกจากเซิร์ฟออกจาก IgnoredPlayers
+    if IgnoredPlayers[player.Name] then
+        IgnoredPlayers[player.Name] = nil
     end
+    task.wait(0.5)
+    UpdateDropdownList()
 end)
 
 -- Visuals UI
