@@ -1,0 +1,821 @@
+-- Services
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local PathfindingService = game:GetService("PathfindingService")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+-- ========== การตั้งค่า Silent Aim & Combat ==========
+local Settings = {
+    Enabled = false,
+    FOV = 130,
+    MaxDistance = 500,
+    TeamCheck = false,
+    IgnoreFriends = true,
+    AimPart = "Head",
+    HitChance = 100,
+    AimMode = "Center",
+    ShowSnapline = true
+}
+
+local IgnoredPlayers = {}
+
+-- ========== การตั้งค่า ESP ==========
+local ESP_Settings = {
+    Enabled = false,
+    Box = false,
+    Name = false,
+    Health = false,
+    Distance = false,
+    Tracer = false,
+    Highlight = false,
+    ItemESP = false
+}
+
+local ESP_Storage = {}
+local Highlight_Storage = {}
+
+-- ========== รายชื่อไอเท็มที่ไม่ต้องการให้แสดง (Blacklist) ==========
+local BlacklistKeywords = {
+    "ง้าวแดง", "ง้าวยาวแดง", "จ้าวแดง", "จ้าวยาวแดง",
+    "สปาต้าแดง", "หมัด", "แหนบแดง", "มีดสั้นแดง"
+}
+
+local function isBlacklisted(itemName)
+    if not itemName then return true end
+    local cleanName = itemName:match("^%s*(.-)%s*$") or itemName
+    for _, keyword in ipairs(BlacklistKeywords) do
+        if cleanName == keyword or string.find(cleanName, keyword, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+-- ========== การตั้งค่า Auto Farm ==========
+local AutoFarmEnabled = false       -- จกปูน
+local AutoComputerEnabled = false   -- ฟาร์มคอม
+local AutoPlasterEnabled = false    -- ฉาบปูน
+local AutoDeliveryEnabled = false   -- ส่งของ Delivery Farm
+local SpeedEnabled = false          -- ความเร็ว 22
+
+-- UI Library Setup (WindUI)
+local WindUI
+pcall(function()
+    WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+end)
+
+if not WindUI then return end
+
+-- กำหนด Asset ID หลักและ Asset ID สำรองสำหรับรูปไอคอน
+local PrimaryIcon = "rbxassetid://10723374244" -- Flag / Custom Icon Asset
+local FallbackIcon = "rbxassetid://6031075931" -- Default Shield/Star Icon
+
+local Window = WindUI:CreateWindow({
+    Title = "กูเป็นใครv2",
+    Icon = PrimaryIcon,
+    Author = "Custom Silent Aim + ESP + Multi-Farm",
+    Size = UDim2.fromOffset(580, 520),
+    Theme = "Dark",
+    Transparent = true,
+    Resizable = true,
+    KeyCode = Enum.KeyCode.G
+})
+
+-- ตรวจสอบและดึงรูปสำรองในกรณีที่ไอคอนหลักดึงมาไม่ได้
+pcall(function()
+    if Window and Window.Header and Window.Header.Icon then
+        Window.Header.Icon.Image = PrimaryIcon
+        task.delay(1, function()
+            if not Window.Header.Icon.IsLoaded then
+                Window.Header.Icon.Image = FallbackIcon
+            end
+        end)
+    end
+end)
+
+-- Drawing Components (FOV & Snapline)
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Color = Color3.fromRGB(255, 255, 255)
+FOVCircle.Thickness = 1.5
+FOVCircle.Filled = false
+FOVCircle.Visible = false
+
+local Snapline = Drawing.new("Line")
+Snapline.Color = Color3.fromRGB(255, 50, 50)
+Snapline.Thickness = 1.8
+Snapline.Visible = false
+
+-- ========== Logic Silent Aim ==========
+local function GetAimPart(char)
+    if not char then return nil end
+    return char:FindFirstChild(Settings.AimPart)
+        or char:FindFirstChild("Head")
+        or char:FindFirstChild("HumanoidRootPart")
+end
+
+local function GetAimReference()
+    if Settings.AimMode == "Mouse" then
+        local m = UserInputService:GetMouseLocation()
+        return Vector2.new(m.X, m.Y)
+    end
+    return Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+end
+
+local function GetClosestAimPart()
+    if not Settings.Enabled then return nil end
+    local myChar = LocalPlayer.Character
+    if not myChar then return nil end
+    local myRoot = myChar:FindFirstChild("HumanoidRootPart") or myChar:FindFirstChild("Torso")
+    if not myRoot then return nil end
+
+    local center = GetAimReference()
+    local bestPart = nil
+    local bestScreenDist = Settings.FOV + 1
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr == LocalPlayer then continue end
+        if not plr.Character then continue end
+        if IgnoredPlayers[plr.Name] then continue end
+        if Settings.IgnoreFriends and LocalPlayer:IsFriendsWith(plr.UserId) then continue end
+        
+        local char = plr.Character
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        local aimPart = GetAimPart(char)
+        local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso")
+
+        if not (hum and hum.Health > 0 and aimPart and root) then continue end
+        if Settings.TeamCheck and plr.Team and LocalPlayer.Team and plr.Team == LocalPlayer.Team then continue end
+        if (myRoot.Position - root.Position).Magnitude > Settings.MaxDistance then continue end
+
+        local screenPos, onScreen = Camera:WorldToViewportPoint(aimPart.Position)
+        if not onScreen or screenPos.Z <= 0 then continue end
+
+        local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+        if screenDist <= Settings.FOV and screenDist < bestScreenDist then
+            bestScreenDist = screenDist
+            bestPart = aimPart
+        end
+    end
+    return bestPart
+end
+
+-- Hook Projectile
+local success, ProjectileHandler = pcall(function()
+    return require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("ProjectileHandler"))
+end)
+
+if success and ProjectileHandler and ProjectileHandler.SimulateProjectile then
+    local oldSimulate = ProjectileHandler.SimulateProjectile
+    ProjectileHandler.SimulateProjectile = function(self, setting, tool, handle, vmHandle, directions1, directions2, firePoint, hitFX, bloodFX, holeFX, explosionFX, bulletData, whizData, damageData)
+        pcall(function()
+            if not Settings.Enabled then return end
+
+            local targetPart = GetClosestAimPart()
+            if not targetPart then return end
+
+            local origin = (firePoint and firePoint.WorldPosition) or (handle and handle:FindFirstChild("GunFirePoint") and handle.GunFirePoint.WorldPosition) or (LocalPlayer.Character and LocalPlayer.Character.HumanoidRootPart.Position)
+            if not origin then return end
+
+            local finalDir = (targetPart.Position - origin).Unit
+
+            if typeof(directions1) == "table" then for i=1, #directions1 do directions1[i] = finalDir end end
+            if typeof(directions2) == "table" then for i=1, #directions2 do directions2[i] = finalDir end end
+        end)
+        return oldSimulate(self, setting, tool, handle, vmHandle, directions1, directions2, firePoint, hitFX, bloodFX, holeFX, explosionFX, bulletData, whizData, damageData)
+    end
+end
+
+-- ========== ESP Functions ==========
+local function RemoveESP(plr)
+    if ESP_Storage[plr] then
+        for _, obj in pairs(ESP_Storage[plr]) do pcall(function() obj:Remove() end) end
+        ESP_Storage[plr] = nil
+    end
+    if Highlight_Storage[plr] then
+        pcall(function() Highlight_Storage[plr]:Destroy() end)
+        Highlight_Storage[plr] = nil
+    end
+end
+
+local function CreateESP(plr)
+    RemoveESP(plr)
+    local components = {
+        BoxOutline = Drawing.new("Square"), Box = Drawing.new("Square"),
+        Name = Drawing.new("Text"), HealthBg = Drawing.new("Square"),
+        HealthBar = Drawing.new("Square"), Distance = Drawing.new("Text"),
+        Tracer = Drawing.new("Line")
+    }
+    components.BoxOutline.Thickness = 3
+    components.BoxOutline.Color = Color3.fromRGB(0, 0, 0)
+    components.Box.Thickness = 1
+    components.Box.Color = Color3.fromRGB(255, 255, 255)
+    components.Name.Size = 14; components.Name.Center = true; components.Name.Outline = true; components.Name.Color = Color3.fromRGB(255, 255, 255)
+    components.HealthBg.Filled = true; components.HealthBg.Color = Color3.fromRGB(0, 0, 0)
+    components.HealthBar.Filled = true; components.HealthBar.Color = Color3.fromRGB(0, 255, 0)
+    components.Distance.Size = 12; components.Distance.Center = true; components.Distance.Outline = true; components.Distance.Color = Color3.fromRGB(200, 200, 200)
+    components.Tracer.Thickness = 1; components.Tracer.Color = Color3.fromRGB(255, 255, 255)
+    ESP_Storage[plr] = components
+end
+
+-- ========== ระบบ Item ESP ใต้เท้า ==========
+local function CreateItemESP(player)
+    if player == LocalPlayer then return end
+
+    local function setupCharacter(character)
+        local root = character:WaitForChild("HumanoidRootPart", 5)
+        if not root then return end
+
+        if root:FindFirstChild("InventoryESP") then root.InventoryESP:Destroy() end
+
+        local itemGui = Instance.new("BillboardGui")
+        itemGui.Name = "InventoryESP"
+        itemGui.Adornee = root
+        itemGui.Size = UDim2.new(0, 200, 0, 20)
+        itemGui.StudsOffset = Vector3.new(0, -3.2, 0)
+        itemGui.AlwaysOnTop = true
+
+        local textLabel = Instance.new("TextLabel")
+        textLabel.Size = UDim2.new(1, 0, 1, 0)
+        textLabel.BackgroundTransparency = 1
+        textLabel.TextColor3 = Color3.fromRGB(0, 255, 127)
+        textLabel.TextStrokeTransparency = 0.3
+        textLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+        textLabel.TextSize = 6
+        textLabel.TextYAlignment = Enum.TextYAlignment.Center
+        textLabel.Parent = itemGui
+        itemGui.Parent = root
+
+        local function refreshItems()
+            if not ESP_Settings.ItemESP then
+                textLabel.Text = ""
+                return
+            end
+
+            local items = {}
+            local backpack = player:FindFirstChild("Backpack")
+            if backpack then
+                for _, item in ipairs(backpack:GetChildren()) do
+                    if item:IsA("Tool") and not isBlacklisted(item.Name) then
+                        table.insert(items, item.Name)
+                    end
+                end
+            end
+
+            for _, item in ipairs(character:GetChildren()) do
+                if item:IsA("Tool") and not isBlacklisted(item.Name) then
+                    table.insert(items, "[" .. item.Name .. "]")
+                end
+            end
+
+            if #items > 0 then
+                textLabel.Text = table.concat(items, ", ")
+            else
+                textLabel.Text = ""
+            end
+        end
+
+        refreshItems()
+
+        task.spawn(function()
+            local backpack = player:WaitForChild("Backpack", 5)
+            if backpack then
+                backpack.ChildAdded:Connect(refreshItems)
+                backpack.ChildRemoved:Connect(refreshItems)
+            end
+        end)
+        character.ChildAdded:Connect(refreshItems)
+        character.ChildRemoved:Connect(refreshItems)
+    end
+
+    if player.Character then setupCharacter(player.Character) end
+    player.CharacterAdded:Connect(setupCharacter)
+end
+
+for _, player in ipairs(Players:GetPlayers()) do
+    if player ~= LocalPlayer then CreateItemESP(player) end
+end
+Players.PlayerAdded:Connect(function(player)
+    if player ~= LocalPlayer then CreateItemESP(player) end
+end)
+
+-- RenderStepped Update (Snapline & ESP)
+RunService.RenderStepped:Connect(function()
+    if Settings.Enabled then
+        FOVCircle.Position = GetAimReference()
+        FOVCircle.Radius = Settings.FOV
+        FOVCircle.Visible = true
+
+        if Settings.ShowSnapline then
+            local target = GetClosestAimPart()
+            if target then
+                local pos, onScreen = Camera:WorldToViewportPoint(target.Position)
+                if onScreen then
+                    Snapline.From = GetAimReference()
+                    Snapline.To = Vector2.new(pos.X, pos.Y)
+                    Snapline.Visible = true
+                else Snapline.Visible = false end
+            else Snapline.Visible = false end
+        else Snapline.Visible = false end
+    else
+        FOVCircle.Visible = false
+        Snapline.Visible = false
+    end
+
+    -- Update ESP
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr == LocalPlayer then continue end
+        if not ESP_Storage[plr] then CreateESP(plr) end
+
+        local esp = ESP_Storage[plr]
+        local char = plr.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso"))
+
+        if ESP_Settings.Enabled and char and hum and hum.Health > 0 and root then
+            local pos, onScreen = Camera:WorldToViewportPoint(root.Position)
+            if onScreen and pos.Z > 0 then
+                local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                local dist = myRoot and (myRoot.Position - root.Position).Magnitude or 0
+                local headPos = Camera:WorldToViewportPoint(root.Position + Vector3.new(0, 3, 0))
+                local legPos = Camera:WorldToViewportPoint(root.Position - Vector3.new(0, 3.5, 0))
+                local height = math.abs(headPos.Y - legPos.Y)
+                local width = height / 1.8
+
+                if ESP_Settings.Box then
+                    esp.BoxOutline.Size = Vector2.new(width, height); esp.BoxOutline.Position = Vector2.new(pos.X - width / 2, pos.Y - height / 2); esp.BoxOutline.Visible = true
+                    esp.Box.Size = Vector2.new(width, height); esp.Box.Position = Vector2.new(pos.X - width / 2, pos.Y - height / 2); esp.Box.Visible = true
+                else esp.BoxOutline.Visible = false; esp.Box.Visible = false end
+
+                if ESP_Settings.Name then
+                    esp.Name.Text = plr.Name; esp.Name.Position = Vector2.new(pos.X, (pos.Y - height / 2) - 16); esp.Name.Visible = true
+                else esp.Name.Visible = false end
+
+                if ESP_Settings.Health then
+                    local healthPercent = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
+                    local barHeight = height * healthPercent
+                    esp.HealthBg.Size = Vector2.new(4, height); esp.HealthBg.Position = Vector2.new((pos.X - width / 2) - 7, pos.Y - height / 2); esp.HealthBg.Visible = true
+                    esp.HealthBar.Size = Vector2.new(2, barHeight); esp.HealthBar.Position = Vector2.new((pos.X - width / 2) - 6, (pos.Y + height / 2) - barHeight); esp.HealthBar.Color = Color3.fromHSV(healthPercent * 0.3, 1, 1); esp.HealthBar.Visible = true
+                else esp.HealthBg.Visible = false; esp.HealthBar.Visible = false end
+
+                if ESP_Settings.Distance then
+                    esp.Distance.Text = string.format("%.0fm", dist); esp.Distance.Position = Vector2.new(pos.X, (pos.Y + height / 2) + 2); esp.Distance.Visible = true
+                else esp.Distance.Visible = false end
+
+                if ESP_Settings.Tracer then
+                    esp.Tracer.From = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y); esp.Tracer.To = Vector2.new(pos.X, pos.Y); esp.Tracer.Visible = true
+                else esp.Tracer.Visible = false end
+
+                if ESP_Settings.Highlight then
+                    if not Highlight_Storage[plr] or Highlight_Storage[plr].Parent ~= char then
+                        if Highlight_Storage[plr] then Highlight_Storage[plr]:Destroy() end
+                        local hl = Instance.new("Highlight")
+                        hl.Adornee = char; hl.FillColor = Color3.fromRGB(255, 0, 0); hl.OutlineColor = Color3.fromRGB(255, 255, 255); hl.FillTransparency = 0.5; hl.Parent = char
+                        Highlight_Storage[plr] = hl
+                    end
+                elseif Highlight_Storage[plr] then Highlight_Storage[plr]:Destroy(); Highlight_Storage[plr] = nil end
+            else for _, draw in pairs(esp) do draw.Visible = false end end
+        else
+            for _, draw in pairs(esp) do draw.Visible = false end
+            if Highlight_Storage[plr] then Highlight_Storage[plr]:Destroy(); Highlight_Storage[plr] = nil end
+        end
+    end
+end)
+
+Players.PlayerRemoving:Connect(RemoveESP)
+
+-- ========== Logic สำหรับ Auto Farm ทั่วไป ==========
+local function IsNPC(part)
+    local model = part:FindFirstAncestorOfClass("Model")
+    return model and model:FindFirstChildOfClass("Humanoid") ~= nil
+end
+
+local function IsOccupiedByOtherPlayer(targetPart)
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+            local dist = (player.Character.HumanoidRootPart.Position - targetPart.Position).Magnitude
+            if dist <= 8 then return true end
+        end
+    end
+    return false
+end
+
+local function WalkBesideTargetWithAvoidance(targetPos, isRunningCheck)
+    local char = LocalPlayer.Character
+    if not char or not char:FindFirstChild("HumanoidRootPart") then return false end
+    local hrp = char.HumanoidRootPart
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if not humanoid or humanoid.Health <= 0 then return false end
+
+    local flatTargetPos = Vector3.new(targetPos.X, hrp.Position.Y, targetPos.Z)
+    local direction = (hrp.Position - flatTargetPos)
+    direction = (direction.Magnitude < 0.1) and Vector3.new(1, 0, 0) or direction.Unit
+    local standPos = flatTargetPos + (direction * 3.5)
+
+    local path = PathfindingService:CreatePath({ AgentRadius = 3.0, AgentHeight = 5, AgentCanJump = false })
+    local successPath, _ = pcall(function() path:ComputeAsync(hrp.Position, standPos) end)
+
+    if successPath and path.Status == Enum.PathStatus.Success then
+        for _, waypoint in ipairs(path:GetWaypoints()) do
+            if not isRunningCheck() then return false end
+            humanoid:MoveTo(waypoint.Position)
+            local reached = false
+            local conn = humanoid.MoveToFinished:Connect(function() reached = true end)
+            local startTime = tick()
+            while not reached and isRunningCheck() do
+                task.wait(0.05)
+                if tick() - startTime > 2.0 then break end
+            end
+            conn:Disconnect()
+        end
+    else
+        humanoid:MoveTo(standPos)
+        local startTime = tick()
+        while isRunningCheck() do
+            task.wait(0.05)
+            local curChar = LocalPlayer.Character
+            if not curChar or not curChar:FindFirstChild("HumanoidRootPart") then return false end
+            if (curChar.HumanoidRootPart.Position - standPos).Magnitude <= 1.5 then break end
+            if tick() - startTime > 3.5 then break end
+        end
+    end
+
+    pcall(function()
+        if char and char:FindFirstChild("HumanoidRootPart") then
+            char.HumanoidRootPart.CFrame = CFrame.new(char.HumanoidRootPart.Position, Vector3.new(targetPos.X, char.HumanoidRootPart.Position.Y, targetPos.Z))
+        end
+    end)
+    return true
+end
+
+local function SafeHoldPrompt(prompt, textKeywords, checkState)
+    if not prompt or not prompt.Parent then return end
+    local holdDuration = prompt.HoldDuration or 0.6
+    if holdDuration < 0.5 then holdDuration = 0.5 end
+
+    pcall(function() prompt:InputHoldBegin() end)
+    task.wait(holdDuration + 0.1)
+    pcall(function() prompt:InputHoldEnd() end)
+
+    local startTime = tick()
+    while checkState() do
+        task.wait(0.2)
+        local isWorking = false
+        for _, gui in ipairs(LocalPlayer.PlayerGui:GetDescendants()) do
+            if gui:IsA("TextLabel") and gui.Visible and gui.Text ~= "" then
+                for _, keyword in ipairs(textKeywords) do
+                    if string.find(gui.Text, keyword) then isWorking = true; break end
+                end
+            end
+            if isWorking then break end
+        end
+        if not isWorking or (tick() - startTime > 10) then break end
+    end
+end
+
+local function EquipPlasterTool()
+    local char = LocalPlayer.Character
+    if not char then return end
+    for _, item in ipairs(char:GetChildren()) do
+        if item:IsA("Tool") and string.find(item.Name, "ฉาบปูน") then return end
+    end
+    for _, item in ipairs(LocalPlayer.Backpack:GetChildren()) do
+        if item:IsA("Tool") and string.find(item.Name, "ฉาบปูน") then
+            if char:FindFirstChildOfClass("Humanoid") then char.Humanoid:EquipTool(item) end
+            break
+        end
+    end
+end
+
+local function GetClosestCementPrompt()
+    local char = LocalPlayer.Character
+    if not char or not char:FindFirstChild("HumanoidRootPart") then return nil end
+    local hrp = char.HumanoidRootPart
+    local closestPrompt, shortestDistance = nil, math.huge
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if obj:IsA("ProximityPrompt") and obj.Enabled and obj.ActionText == "รับเงิน" and obj.ObjectText == "ปูน" then
+            local parent = obj.Parent
+            if parent and parent:IsA("BasePart") and not IsNPC(parent) and not IsOccupiedByOtherPlayer(parent) then
+                local dist = (hrp.Position - parent.Position).Magnitude
+                if dist < shortestDistance then shortestDistance = dist; closestPrompt = obj end
+            end
+        end
+    end
+    return closestPrompt
+end
+
+local function GetClosestComputerPrompt()
+    local char = LocalPlayer.Character
+    if not char or not char:FindFirstChild("HumanoidRootPart") then return nil end
+    local hrp = char.HumanoidRootPart
+    local closestPrompt, shortestDistance = nil, math.huge
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if obj:IsA("ProximityPrompt") and obj.Enabled and obj.ActionText == "รับเงิน" and obj.ObjectText == "ทำงาน" then
+            local parent = obj.Parent
+            if parent and parent:IsA("BasePart") and not IsNPC(parent) and not IsOccupiedByOtherPlayer(parent) then
+                local dist = (hrp.Position - parent.Position).Magnitude
+                if dist < shortestDistance then shortestDistance = dist; closestPrompt = obj end
+            end
+        end
+    end
+    return closestPrompt
+end
+
+local function GetClosestPlasterPrompt()
+    local char = LocalPlayer.Character
+    if not char or not char:FindFirstChild("HumanoidRootPart") then return nil end
+    local hrp = char.HumanoidRootPart
+    local closestPrompt, shortestDistance = nil, math.huge
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if obj:IsA("ProximityPrompt") and obj.Enabled then
+            local parent = obj.Parent
+            if parent and parent:IsA("BasePart") and not IsNPC(parent) and not IsOccupiedByOtherPlayer(parent) then
+                local act, objText = obj.ActionText or "", obj.ObjectText or ""
+                local isPlasterTarget = string.find(act, "ฉาบ") or string.find(objText, "ฉาบ") or string.find(objText, "กำแพง") or string.find(act, "กำแพง")
+                local isBuy = string.find(act, "ซื้อ") or string.find(act, "Buy") or string.find(objText, "ร้าน")
+                if isPlasterTarget and not isBuy then
+                    local dist = (hrp.Position - parent.Position).Magnitude
+                    if dist < shortestDistance then shortestDistance = dist; closestPrompt = obj end
+                end
+            end
+        end
+    end
+    if not closestPrompt then
+        for _, obj in ipairs(workspace:GetDescendants()) do
+            if obj:IsA("ProximityPrompt") and obj.Enabled and obj.ActionText == "รับเงิน" then
+                local parent = obj.Parent
+                if parent and parent:IsA("BasePart") and not IsNPC(parent) and not IsOccupiedByOtherPlayer(parent) then
+                    if obj.ObjectText ~= "ปูน" and obj.ObjectText ~= "ทำงาน" then
+                        local dist = (hrp.Position - parent.Position).Magnitude
+                        if dist < shortestDistance then shortestDistance = dist; closestPrompt = obj end
+                    end
+                end
+            end
+        end
+    end
+    return closestPrompt
+end
+
+-- ========== Logic สำหรับ Delivery Farm ==========
+local function autoInteractNear(part)
+    local character = LocalPlayer.Character
+    if not character or not character:FindFirstChild("HumanoidRootPart") then return end
+    local pos = part and part.Position or character.HumanoidRootPart.Position
+    for _, prompt in ipairs(workspace:GetDescendants()) do
+        if prompt:IsA("ProximityPrompt") then
+            local parentPart = prompt.Parent
+            if parentPart and parentPart:IsA("BasePart") then
+                if (parentPart.Position - pos).Magnitude <= 15 then
+                    if fireproximityprompt then
+                        fireproximityprompt(prompt)
+                    else
+                        prompt:InputHoldBegin()
+                        task.wait(prompt.HoldDuration or 0.1)
+                        prompt:InputHoldEnd()
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function legitWalkTo(targetPos)
+    local character = LocalPlayer.Character
+    if not character then return end
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    local root = character:FindFirstChild("HumanoidRootPart")
+    if not humanoid or not root then return end
+
+    local path = PathfindingService:CreatePath({
+        AgentRadius = 3,
+        AgentHeight = 6,
+        AgentCanJump = true,
+        AgentJumpHeight = 8,
+        AgentMaxSlope = 45
+    })
+    local successPath = pcall(function() path:ComputeAsync(root.Position, targetPos) end)
+
+    if successPath and path.Status == Enum.PathStatus.Success then
+        local waypoints = path:GetWaypoints()
+        for _, waypoint in ipairs(waypoints) do
+            if not AutoDeliveryEnabled then break end
+            if (root.Position - targetPos).Magnitude <= 4 then break end
+            if waypoint.Action == Enum.PathWaypointAction.Jump then
+                humanoid.Jump = true
+            end
+            humanoid:MoveTo(waypoint.Position)
+
+            local reached = false
+            local timeout = tick() + 2.5
+            while tick() < timeout and AutoDeliveryEnabled do
+                if (root.Position - waypoint.Position).Magnitude <= 3.5 then
+                    reached = true
+                    break
+                end
+                task.wait(0.05)
+            end
+
+            if not reached then
+                humanoid.Jump = true
+                break
+            end
+        end
+    else
+        humanoid:MoveTo(targetPos)
+        task.wait(0.5)
+    end
+end
+
+local function getDeliveryTargets()
+    local getJob, target
+    local ds = workspace:FindFirstChild("DeliverySystem")
+    if ds then
+        local dontDelete = ds:FindFirstChild("DontDeleteTheseObjects")
+        if dontDelete then
+            getJob = dontDelete:FindFirstChild("GetJobPart")
+            target = dontDelete:FindFirstChild("TargetPart")
+        end
+    end
+    if not getJob or not target then
+        for _, v in ipairs(workspace:GetDescendants()) do
+            if v:IsA("BasePart") then
+                if v.Name == "GetJobPart" then getJob = v end
+                if v.Name == "TargetPart" then target = v end
+            end
+            if getJob and target then break end
+        end
+    end
+    return getJob, target
+end
+
+-- Auto Farm Loops
+task.spawn(function()
+    while true do
+        task.wait(0.4)
+        if AutoFarmEnabled then
+            pcall(function()
+                local prompt = GetClosestCementPrompt()
+                if prompt and prompt.Parent and not IsOccupiedByOtherPlayer(prompt.Parent) then
+                    if WalkBesideTargetWithAvoidance(prompt.Parent.Position, function() return AutoFarmEnabled end) then
+                        if not IsOccupiedByOtherPlayer(prompt.Parent) then
+                            task.wait(0.2)
+                            SafeHoldPrompt(prompt, {"กำลังจกปูน", "%%"}, function() return AutoFarmEnabled end)
+                            task.wait(0.4)
+                        end
+                    end
+                end
+            end)
+        end
+    end
+end)
+
+task.spawn(function()
+    while true do
+        task.wait(0.4)
+        if AutoComputerEnabled then
+            pcall(function()
+                local prompt = GetClosestComputerPrompt()
+                if prompt and prompt.Parent and not IsOccupiedByOtherPlayer(prompt.Parent) then
+                    if WalkBesideTargetWithAvoidance(prompt.Parent.Position, function() return AutoComputerEnabled end) then
+                        if not IsOccupiedByOtherPlayer(prompt.Parent) then
+                            task.wait(0.2)
+                            SafeHoldPrompt(prompt, {"กำลังทำงาน", "%%"}, function() return AutoComputerEnabled end)
+                            task.wait(0.4)
+                        end
+                    end
+                end
+            end)
+        end
+    end
+end)
+
+task.spawn(function()
+    while true do
+        task.wait(0.4)
+        if AutoPlasterEnabled then
+            pcall(function()
+                EquipPlasterTool()
+                local prompt = GetClosestPlasterPrompt()
+                if prompt and prompt.Parent and not IsOccupiedByOtherPlayer(prompt.Parent) then
+                    if WalkBesideTargetWithAvoidance(prompt.Parent.Position, function() return AutoPlasterEnabled end) then
+                        if not IsOccupiedByOtherPlayer(prompt.Parent) then
+                            task.wait(0.2)
+                            SafeHoldPrompt(prompt, {"กำลังฉาบปูน", "%%"}, function() return AutoPlasterEnabled end)
+                            task.wait(0.4)
+                        end
+                    end
+                end
+            end)
+        end
+    end
+end)
+
+-- Loop สำหรับ Delivery Farm
+task.spawn(function()
+    while true do
+        task.wait(0.3)
+        if AutoDeliveryEnabled then
+            pcall(function()
+                local getJobPart, targetPart = getDeliveryTargets()
+                if getJobPart and targetPart then
+                    local character = LocalPlayer.Character
+                    if character and character:FindFirstChild("HumanoidRootPart") then
+                        local package = character:FindFirstChild("Package") or LocalPlayer.Backpack:FindFirstChild("Package")
+                        if not package then
+                            legitWalkTo(getJobPart.Position)
+                            autoInteractNear(getJobPart)
+                            task.wait(0.5)
+                        else
+                            if package.Parent == LocalPlayer.Backpack then package.Parent = character end
+                            legitWalkTo(targetPart.Position)
+                            autoInteractNear(targetPart)
+                            task.wait(0.5)
+                        end
+                    end
+                end
+            end)
+        end
+    end
+end)
+
+task.spawn(function()
+    while true do
+        task.wait(0.1)
+        if SpeedEnabled then
+            pcall(function()
+                if LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") then
+                    LocalPlayer.Character.Humanoid.WalkSpeed = 22
+                end
+            end)
+        end
+    end
+end)
+
+-- ========== WindUI Setup ==========
+local CombatTab = Window:Tab({Title = "Combat", Icon = "crosshair"})
+local VisualTab = Window:Tab({Title = "Visuals", Icon = "eye"})
+local FarmTab = Window:Tab({Title = "Auto Farm", Icon = "user"})
+
+-- Combat UI
+CombatTab:Toggle({Title = "Enable Silent Aim", Callback = function(v) Settings.Enabled = v end})
+CombatTab:Toggle({Title = "Target Snapline (เส้นล็อกเป้า)", Default = true, Callback = function(v) Settings.ShowSnapline = v end})
+CombatTab:Slider({Title = "FOV Radius", Value = {Min = 20, Max = 800, Default = 130}, Callback = function(v) Settings.FOV = v end})
+CombatTab:Dropdown({Title = "Aim Part", Values = {"Head", "HumanoidRootPart"}, Callback = function(v) Settings.AimPart = v end})
+CombatTab:Toggle({Title = "Team Check", Callback = function(v) Settings.TeamCheck = v end})
+CombatTab:Toggle({Title = "Ignore Friends", Default = true, Callback = function(v) Settings.IgnoreFriends = v end})
+
+local function GetPlayerList()
+    local names = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then table.insert(names, plr.Name) end
+    end
+    return names
+end
+
+local BlacklistDropdown = CombatTab:Dropdown({
+    Title = "Ignore Selected Players",
+    Desc = "เลือกผู้เล่นที่ไม่ต้องการให้ล็อกใส่",
+    Multi = true,
+    Values = GetPlayerList(),
+    Callback = function(selected)
+        IgnoredPlayers = {}
+        if typeof(selected) == "table" then
+            for name, isSelected in pairs(selected) do
+                if isSelected then IgnoredPlayers[name] = true end
+            end
+        end
+    end
+})
+
+local function RefreshPlayerDropdown()
+    if BlacklistDropdown and BlacklistDropdown.SetValues then BlacklistDropdown:SetValues(GetPlayerList()) end
+end
+
+Players.PlayerAdded:Connect(RefreshPlayerDropdown)
+Players.PlayerRemoving:Connect(RefreshPlayerDropdown)
+
+-- Visuals UI
+VisualTab:Toggle({Title = "Enable Master ESP", Callback = function(v) ESP_Settings.Enabled = v end})
+VisualTab:Toggle({Title = "Item ESP Under Feet (ดูไอเท็มใต้เท้า)", Callback = function(v) ESP_Settings.ItemESP = v end})
+VisualTab:Toggle({Title = "Box ESP", Callback = function(v) ESP_Settings.Box = v end})
+VisualTab:Toggle({Title = "Name ESP", Callback = function(v) ESP_Settings.Name = v end})
+VisualTab:Toggle({Title = "Health Bar ESP", Callback = function(v) ESP_Settings.Health = v end})
+VisualTab:Toggle({Title = "Distance ESP", Callback = function(v) ESP_Settings.Distance = v end})
+VisualTab:Toggle({Title = "Tracer Line ESP", Callback = function(v) ESP_Settings.Tracer = v end})
+VisualTab:Toggle({Title = "Chams Highlight ESP", Callback = function(v) ESP_Settings.Highlight = v end})
+
+-- Auto Farm UI
+FarmTab:Toggle({Title = "Auto Delivery Farm (รับ-ส่งงานเดินบนพื้น)", Callback = function(v) AutoDeliveryEnabled = v end})
+FarmTab:Toggle({Title = "Auto Farm Cement (จกปูน)", Callback = function(v) AutoFarmEnabled = v end})
+FarmTab:Toggle({Title = "Auto Farm Computer (ฟาร์มคอม)", Callback = function(v) AutoComputerEnabled = v end})
+FarmTab:Toggle({Title = "Auto Plastering Farm (ฉาบปูน)", Callback = function(v) AutoPlasterEnabled = v end})
+FarmTab:Toggle({Title = "Speed Walk 22 (ความเร็วเดิน)", Callback = function(v) 
+    SpeedEnabled = v 
+    if not v and LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") then
+        LocalPlayer.Character.Humanoid.WalkSpeed = 16
+    end
+end})
