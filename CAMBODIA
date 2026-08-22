@@ -140,7 +140,6 @@ local Window = WindUI:CreateWindow({
     KeyCode = Enum.KeyCode.G
 })
 
--- ตรวจสอบและดึงรูปสำรองในกรณีที่ไอคอนหลักดึงมาไม่ได้
 pcall(function()
     if Window and Window.Header and Window.Header.Icon then
         Window.Header.Icon.Image = PrimaryIcon
@@ -303,10 +302,8 @@ local function CreateESP(plr)
     ESP_Storage[plr] = components
 end
 
--- ========== ระบบ Item ESP แบบ Real-time ==========
 local function GetPlayerInventoryText(player)
     local items = {}
-    
     local backpack = player:FindFirstChild("Backpack")
     if backpack then
         for _, item in ipairs(backpack:GetChildren()) do
@@ -315,7 +312,6 @@ local function GetPlayerInventoryText(player)
             end
         end
     end
-
     local character = player.Character
     if character then
         for _, item in ipairs(character:GetChildren()) do
@@ -324,10 +320,7 @@ local function GetPlayerInventoryText(player)
             end
         end
     end
-
-    if #items > 0 then
-        return table.concat(items, ", ")
-    end
+    if #items > 0 then return table.concat(items, ", ") end
     return ""
 end
 
@@ -348,7 +341,6 @@ local function UpdateItemESP(player)
     local gui = ItemESP_Storage[player]
     if not gui or gui.Parent ~= root then
         if gui then gui:Destroy() end
-        
         gui = Instance.new("BillboardGui")
         gui.Name = "InventoryESP"
         gui.Size = UDim2.new(0, 200, 0, 20)
@@ -372,12 +364,10 @@ local function UpdateItemESP(player)
     end
 
     local label = gui:FindFirstChild("ItemLabel")
-    if label then
-        label.Text = GetPlayerInventoryText(player)
-    end
+    if label then label.Text = GetPlayerInventoryText(player) end
 end
 
--- RenderStepped Update (Snapline & ESP)
+-- RenderStepped Update
 RunService.RenderStepped:Connect(function()
     if Settings.Enabled then
         FOVCircle.Position = GetAimReference()
@@ -468,7 +458,7 @@ end)
 
 Players.PlayerRemoving:Connect(RemoveESP)
 
--- ========== Logic สำหรับ Auto Farm ทั่วไป ==========
+-- Auto Farm Functions (เหมือนเดิม)
 local function IsNPC(part)
     local model = part:FindFirstAncestorOfClass("Model")
     return model and model:FindFirstChildOfClass("Humanoid") ~= nil
@@ -536,7 +526,6 @@ local function SafeHoldPrompt(prompt, textKeywords, checkState)
     if not prompt or not prompt.Parent then return end
     local holdDuration = prompt.HoldDuration or 0.6
     if holdDuration < 0.5 then holdDuration = 0.5 end
-
     pcall(function() prompt:InputHoldBegin() end)
     task.wait(holdDuration + 0.1)
     pcall(function() prompt:InputHoldEnd() end)
@@ -649,8 +638,7 @@ local function autoInteractNear(part)
             local parentPart = prompt.Parent
             if parentPart and parentPart:IsA("BasePart") then
                 if (parentPart.Position - pos).Magnitude <= 15 then
-                    if fireproximityprompt then
-                        fireproximityprompt(prompt)
+                    if fireproximityprompt then fireproximityprompt(prompt)
                     else
                         prompt:InputHoldBegin()
                         task.wait(prompt.HoldDuration or 0.1)
@@ -669,39 +657,21 @@ local function legitWalkTo(targetPos)
     local root = character:FindFirstChild("HumanoidRootPart")
     if not humanoid or not root then return end
 
-    local path = PathfindingService:CreatePath({
-        AgentRadius = 3,
-        AgentHeight = 6,
-        AgentCanJump = true,
-        AgentJumpHeight = 8,
-        AgentMaxSlope = 45
-    })
+    local path = PathfindingService:CreatePath({ AgentRadius = 3, AgentHeight = 6, AgentCanJump = true })
     local successPath = pcall(function() path:ComputeAsync(root.Position, targetPos) end)
-
     if successPath and path.Status == Enum.PathStatus.Success then
-        local waypoints = path:GetWaypoints()
-        for _, waypoint in ipairs(waypoints) do
+        for _, waypoint in ipairs(path:GetWaypoints()) do
             if not AutoDeliveryEnabled then break end
             if (root.Position - targetPos).Magnitude <= 4 then break end
-            if waypoint.Action == Enum.PathWaypointAction.Jump then
-                humanoid.Jump = true
-            end
+            if waypoint.Action == Enum.PathWaypointAction.Jump then humanoid.Jump = true end
             humanoid:MoveTo(waypoint.Position)
-
             local reached = false
             local timeout = tick() + 2.5
             while tick() < timeout and AutoDeliveryEnabled do
-                if (root.Position - waypoint.Position).Magnitude <= 3.5 then
-                    reached = true
-                    break
-                end
+                if (root.Position - waypoint.Position).Magnitude <= 3.5 then reached = true; break end
                 task.wait(0.05)
             end
-
-            if not reached then
-                humanoid.Jump = true
-                break
-            end
+            if not reached then humanoid.Jump = true; break end
         end
     else
         humanoid:MoveTo(targetPos)
@@ -843,51 +813,33 @@ local SettingsTab = Window:Tab({Title = "Settings", Icon = "settings"})
 CombatTab:Toggle({
     Title = "Enable Silent Aim", 
     Default = Settings.Enabled,
-    Callback = function(v) 
-        Settings.Enabled = v 
-        SaveConfig()
-    end
+    Callback = function(v) Settings.Enabled = v; SaveConfig() end
 })
 CombatTab:Toggle({
     Title = "Target Snapline (เส้นล็อกเป้า)", 
     Default = Settings.ShowSnapline, 
-    Callback = function(v) 
-        Settings.ShowSnapline = v 
-        SaveConfig()
-    end
+    Callback = function(v) Settings.ShowSnapline = v; SaveConfig() end
 })
 CombatTab:Slider({
     Title = "FOV Radius", 
     Value = {Min = 20, Max = 800, Default = Settings.FOV}, 
-    Callback = function(v) 
-        Settings.FOV = v 
-        SaveConfig()
-    end
+    Callback = function(v) Settings.FOV = v; SaveConfig() end
 })
 CombatTab:Dropdown({
     Title = "Aim Part", 
     Values = {"Head", "HumanoidRootPart"}, 
     Default = Settings.AimPart,
-    Callback = function(v) 
-        Settings.AimPart = v 
-        SaveConfig()
-    end
+    Callback = function(v) Settings.AimPart = v; SaveConfig() end
 })
 CombatTab:Toggle({
     Title = "Team Check", 
     Default = Settings.TeamCheck,
-    Callback = function(v) 
-        Settings.TeamCheck = v 
-        SaveConfig()
-    end
+    Callback = function(v) Settings.TeamCheck = v; SaveConfig() end
 })
 CombatTab:Toggle({
     Title = "Ignore Friends", 
     Default = Settings.IgnoreFriends, 
-    Callback = function(v) 
-        Settings.IgnoreFriends = v 
-        SaveConfig()
-    end
+    Callback = function(v) Settings.IgnoreFriends = v; SaveConfig() end
 })
 
 local function GetPlayerList()
@@ -925,73 +877,56 @@ end
 Players.PlayerAdded:Connect(RefreshPlayerDropdown)
 Players.PlayerRemoving:Connect(RefreshPlayerDropdown)
 
+-- เพิ่มปุ่มกดรีเฟรชรายชื่อผู้เล่นด้วยตัวเองกันพลาด
+CombatTab:Button({
+    Title = "🔄 Refresh Player List (รีเฟรชรายชื่อผู้เล่น)",
+    Desc = "กดเพื่ออัปเดตรายชื่อคนเข้าใหม่ในดร็อปดาวน์",
+    Callback = function()
+        RefreshPlayerDropdown()
+        WindUI:Notify({Title = "Refreshed", Content = "อัปเดตรายชื่อผู้เล่นล่าสุดแล้ว!", Duration = 2})
+    end
+})
+
 -- Visuals UI
 VisualTab:Toggle({
     Title = "Enable Master ESP", 
     Default = ESP_Settings.Enabled,
-    Callback = function(v) 
-        ESP_Settings.Enabled = v 
-        if not v then
-            ClearAllESP()
-        end
-        SaveConfig()
-    end
+    Callback = function(v) ESP_Settings.Enabled = v; if not v then ClearAllESP() end; SaveConfig() end
 })
 VisualTab:Toggle({
     Title = "Item ESP Under Feet (ดูไอเท็มใต้เท้า)", 
     Default = ESP_Settings.ItemESP,
-    Callback = function(v) 
-        ESP_Settings.ItemESP = v 
-        SaveConfig()
-    end
+    Callback = function(v) ESP_Settings.ItemESP = v; SaveConfig() end
 })
 VisualTab:Toggle({
     Title = "Box ESP", 
     Default = ESP_Settings.Box,
-    Callback = function(v) 
-        ESP_Settings.Box = v 
-        SaveConfig()
-    end
+    Callback = function(v) ESP_Settings.Box = v; SaveConfig() end
 })
 VisualTab:Toggle({
     Title = "Name ESP", 
     Default = ESP_Settings.Name,
-    Callback = function(v) 
-        ESP_Settings.Name = v 
-        SaveConfig()
-    end
+    Callback = function(v) ESP_Settings.Name = v; SaveConfig() end
 })
 VisualTab:Toggle({
     Title = "Health Bar ESP", 
     Default = ESP_Settings.Health,
-    Callback = function(v) 
-        ESP_Settings.Health = v 
-        SaveConfig()
-    end
+    Callback = function(v) ESP_Settings.Health = v; SaveConfig() end
 })
 VisualTab:Toggle({
     Title = "Distance ESP", 
     Default = ESP_Settings.Distance,
-    Callback = function(v) 
-        ESP_Settings.Distance = v 
-        SaveConfig()
-    end
+    Callback = function(v) ESP_Settings.Distance = v; SaveConfig() end
 })
 VisualTab:Toggle({
     Title = "Tracer Line ESP", 
     Default = ESP_Settings.Tracer,
-    Callback = function(v) 
-        ESP_Settings.Tracer = v 
-        SaveConfig()
-    end
+    Callback = function(v) ESP_Settings.Tracer = v; SaveConfig() end
 })
 VisualTab:Toggle({
     Title = "Chams Highlight ESP", 
     Default = ESP_Settings.Highlight,
-    Callback = function(v) 
-        ESP_Settings.Highlight = v 
-        SaveConfig()
-    end
+    Callback = function(v) ESP_Settings.Highlight = v; SaveConfig() end
 })
 
 -- Auto Farm UI
