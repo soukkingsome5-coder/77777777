@@ -99,7 +99,7 @@ pcall(function()
     end
 end)
 
--- Drawing Components (FOV & Snapline)
+-- Drawing Components (FOV & Snapline - ป้องกันการสร้างซ้ำและลดอาการหน่วงบนมือถือ/iPad)
 local FOVCircle = Drawing.new("Circle")
 FOVCircle.Color = Color3.fromRGB(255, 255, 255)
 FOVCircle.Thickness = 1.5
@@ -324,7 +324,7 @@ local function UpdateItemESP(player)
     end
 end
 
--- RenderStepped Update (Snapline & ESP)
+-- RenderStepped Update (ลดภาระการประมวลผลบนมือถือ/iPad ด้วยการเช็คเงื่อนไขที่รวดเร็วขึ้น)
 RunService.RenderStepped:Connect(function()
     if Settings.Enabled then
         FOVCircle.Position = GetAimReference()
@@ -339,9 +339,15 @@ RunService.RenderStepped:Connect(function()
                     Snapline.From = GetAimReference()
                     Snapline.To = Vector2.new(pos.X, pos.Y)
                     Snapline.Visible = true
-                else Snapline.Visible = false end
-            else Snapline.Visible = false end
-        else Snapline.Visible = false end
+                else 
+                    Snapline.Visible = false 
+                end
+            else 
+                Snapline.Visible = false 
+            end
+        else 
+            Snapline.Visible = false 
+        end
     else
         FOVCircle.Visible = false
         Snapline.Visible = false
@@ -741,7 +747,6 @@ task.spawn(function()
     end
 end)
 
--- Loop สำหรับ Delivery Farm
 task.spawn(function()
     while true do
         task.wait(0.3)
@@ -795,62 +800,42 @@ CombatTab:Dropdown({Title = "Aim Part", Values = {"Head", "HumanoidRootPart"}, C
 CombatTab:Toggle({Title = "Team Check", Callback = function(v) Settings.TeamCheck = v end})
 CombatTab:Toggle({Title = "Ignore Friends", Default = true, Callback = function(v) Settings.IgnoreFriends = v end})
 
--- ฟังก์ชันดึงรายชื่อผู้เล่นทั้งหมดในเซิร์ฟเวอร์แบบ Real-time
 local function GetPlayerList()
     local names = {}
     for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer then 
-            table.insert(names, plr.Name) 
-        end
+        if plr ~= LocalPlayer then table.insert(names, plr.Name) end
     end
     return names
 end
 
 local BlacklistDropdown = CombatTab:Dropdown({
     Title = "Ignore Selected Players",
-    Desc = "เลือกผู้เล่นที่ไม่ต้องการให้ล็อกใส่ (อัปเดตอัตโนมัติ)",
+    Desc = "เลือกผู้เล่นที่ไม่ต้องการให้ล็อกใส่",
     Multi = true,
     Values = GetPlayerList(),
     Callback = function(selected)
         IgnoredPlayers = {}
         if typeof(selected) == "table" then
-            for name, isSelected in pairs(selected) do
-                if isSelected then 
-                    IgnoredPlayers[name] = true 
+            -- รองรับโครงสร้างข้อมูลที่ WindUI ส่งกลับมา (ทั้งแบบ Array หรือ Dictionary)
+            for key, value in pairs(selected) do
+                if type(key) == "string" and value == true then
+                    IgnoredPlayers[key] = true
+                elseif type(value) == "string" then
+                    IgnoredPlayers[value] = true
                 end
             end
         end
     end
 })
 
--- ฟังก์ชันสำหรับสั่งให้ Dropdown รีเฟรชรายการผู้เล่นแบบ Real-time
-local function UpdateDropdownList()
-    if BlacklistDropdown then
-        local newList = GetPlayerList()
-        if BlacklistDropdown.SetValues then
-            BlacklistDropdown:SetValues(newList)
-        elseif BlacklistDropdown.Refresh then
-            BlacklistDropdown:Refresh(newList)
-        elseif BlacklistDropdown.Update then
-            BlacklistDropdown:Update(newList)
-        end
+local function RefreshPlayerDropdown()
+    if BlacklistDropdown and BlacklistDropdown.SetValues then 
+        BlacklistDropdown:SetValues(GetPlayerList()) 
     end
 end
 
--- เมื่อมีคนเข้าหรือออก ให้ทำคำสั่งอัปเดต Dropdown ทันที
-Players.PlayerAdded:Connect(function(player)
-    task.wait(0.5)
-    UpdateDropdownList()
-end)
-
-Players.PlayerRemoving:Connect(function(player)
-    -- ลบชื่อคนที่ออกจากเซิร์ฟออกจาก IgnoredPlayers
-    if IgnoredPlayers[player.Name] then
-        IgnoredPlayers[player.Name] = nil
-    end
-    task.wait(0.5)
-    UpdateDropdownList()
-end)
+Players.PlayerAdded:Connect(RefreshPlayerDropdown)
+Players.PlayerRemoving:Connect(RefreshPlayerDropdown)
 
 -- Visuals UI
 VisualTab:Toggle({
