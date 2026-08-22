@@ -72,6 +72,7 @@ end)
 
 if not WindUI then return end
 
+-- กำหนด Asset ID หลักและ Asset ID สำรองสำหรับรูปไอคอน
 local PrimaryIcon = "rbxassetid://10723374244"
 local FallbackIcon = "rbxassetid://6031075931"
 
@@ -79,13 +80,14 @@ local Window = WindUI:CreateWindow({
     Title = "กูเป็นใครv2",
     Icon = PrimaryIcon,
     Author = "Custom Silent Aim + ESP + Multi-Farm",
-    Size = UDim2.fromOffset(420, 340), -- ปรับขนาดให้เล็กลงพอดีกับหน้าจอมือถือ
+    Size = UDim2.fromOffset(580, 520),
     Theme = "Dark",
     Transparent = true,
     Resizable = true,
     KeyCode = Enum.KeyCode.G
 })
 
+-- ตรวจสอบและดึงรูปสำรองในกรณีที่ไอคอนหลักดึงมาไม่ได้
 pcall(function()
     if Window and Window.Header and Window.Header.Icon then
         Window.Header.Icon.Image = PrimaryIcon
@@ -97,12 +99,17 @@ pcall(function()
     end
 end)
 
--- FOV Circle (ใช้ Drawing แค่จุดเดียวสำหรับ FOV)
+-- Drawing Components (FOV & Snapline)
 local FOVCircle = Drawing.new("Circle")
 FOVCircle.Color = Color3.fromRGB(255, 255, 255)
 FOVCircle.Thickness = 1.5
 FOVCircle.Filled = false
 FOVCircle.Visible = false
+
+local Snapline = Drawing.new("Line")
+Snapline.Color = Color3.fromRGB(255, 50, 50)
+Snapline.Thickness = 1.8
+Snapline.Visible = false
 
 -- ========== Logic Silent Aim ==========
 local function GetAimPart(char)
@@ -168,11 +175,15 @@ if success and ProjectileHandler and ProjectileHandler.SimulateProjectile then
     ProjectileHandler.SimulateProjectile = function(self, setting, tool, handle, vmHandle, directions1, directions2, firePoint, hitFX, bloodFX, holeFX, explosionFX, bulletData, whizData, damageData)
         pcall(function()
             if not Settings.Enabled then return end
+
             local targetPart = GetClosestAimPart()
             if not targetPart then return end
+
             local origin = (firePoint and firePoint.WorldPosition) or (handle and handle:FindFirstChild("GunFirePoint") and handle.GunFirePoint.WorldPosition) or (LocalPlayer.Character and LocalPlayer.Character.HumanoidRootPart.Position)
             if not origin then return end
+
             local finalDir = (targetPart.Position - origin).Unit
+
             if typeof(directions1) == "table" then for i=1, #directions1 do directions1[i] = finalDir end end
             if typeof(directions2) == "table" then for i=1, #directions2 do directions2[i] = finalDir end end
         end)
@@ -180,10 +191,13 @@ if success and ProjectileHandler and ProjectileHandler.SimulateProjectile then
     end
 end
 
--- ========== ระบบ ESP แบบ BillboardGui & Highlight ==========
+-- ========== ESP Functions ==========
 local function ClearAllESP()
-    for plr, gui in pairs(ESP_Storage) do
-        pcall(function() gui:Destroy() end)
+    for plr, components in pairs(ESP_Storage) do
+        for _, obj in pairs(components) do
+            pcall(function() obj.Visible = false end)
+            pcall(function() obj:Remove() end)
+        end
     end
     table.clear(ESP_Storage)
 
@@ -200,7 +214,10 @@ end
 
 local function RemoveESP(plr)
     if ESP_Storage[plr] then
-        pcall(function() ESP_Storage[plr]:Destroy() end)
+        for _, obj in pairs(ESP_Storage[plr]) do 
+            pcall(function() obj.Visible = false end)
+            pcall(function() obj:Remove() end) 
+        end
         ESP_Storage[plr] = nil
     end
     if Highlight_Storage[plr] then
@@ -213,91 +230,39 @@ local function RemoveESP(plr)
     end
 end
 
-local function CreatePlayerESP(player)
-    RemoveESP(player)
-    if not ESP_Settings.Enabled then return end
-
-    local character = player.Character
-    if not character then return end
-    local head = character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
-    if not head then return end
-
-    local gui = Instance.new("BillboardGui")
-    gui.Name = "MasterPlayerESP"
-    gui.Size = UDim2.new(0, 200, 0, 100)
-    gui.StudsOffset = Vector3.new(0, 2.5, 0)
-    gui.AlwaysOnTop = true
-
-    local boxFrame = Instance.new("Frame")
-    boxFrame.Name = "BoxFrame"
-    boxFrame.Size = UDim2.new(0, 60, 0, 80)
-    boxFrame.Position = UDim2.new(0.5, -30, 0.5, -40)
-    boxFrame.BackgroundTransparency = 1
-    boxFrame.Visible = ESP_Settings.Box
-    boxFrame.Parent = gui
-
-    local stroke = Instance.new("UIStroke")
-    stroke.Thickness = 1.5
-    stroke.Color = Color3.fromRGB(255, 255, 255)
-    stroke.Parent = boxFrame
-
-    local nameLabel = Instance.new("TextLabel")
-    nameLabel.Name = "NameLabel"
-    nameLabel.Size = UDim2.new(1, 0, 0, 20)
-    nameLabel.Position = UDim2.new(0, 0, 0, -22)
-    nameLabel.BackgroundTransparency = 1
-    nameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-    nameLabel.TextStrokeTransparency = 0.3
-    nameLabel.TextSize = 13
-    nameLabel.Visible = ESP_Settings.Name
-    nameLabel.Parent = gui
-
-    local distLabel = Instance.new("TextLabel")
-    distLabel.Name = "DistLabel"
-    distLabel.Size = UDim2.new(1, 0, 0, 18)
-    distLabel.Position = UDim2.new(0, 0, 0, 82)
-    distLabel.BackgroundTransparency = 1
-    distLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
-    distLabel.TextStrokeTransparency = 0.3
-    distLabel.TextSize = 11
-    distLabel.Visible = ESP_Settings.Distance
-    distLabel.Parent = gui
-
-    local healthBg = Instance.new("Frame")
-    healthBg.Name = "HealthBg"
-    healthBg.Size = UDim2.new(0, 4, 0, 80)
-    healthBg.Position = UDim2.new(0.5, -37, 0.5, -40)
-    healthBg.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-    healthBg.BorderSizePixel = 0
-    healthBg.Visible = ESP_Settings.Health
-    healthBg.Parent = gui
-
-    local healthBar = Instance.new("Frame")
-    healthBar.Name = "HealthBar"
-    healthBar.Size = UDim2.new(1, 0, 1, 0)
-    healthBar.Position = UDim2.new(0, 0, 0, 0)
-    healthBar.BackgroundColor3 = Color3.fromRGB(0, 255, 0)
-    healthBar.BorderSizePixel = 0
-    healthBar.Parent = healthBg
-
-    gui.Adornee = head
-    gui.Parent = head
-    ESP_Storage[player] = gui
+local function CreateESP(plr)
+    RemoveESP(plr)
+    local components = {
+        BoxOutline = Drawing.new("Square"), Box = Drawing.new("Square"),
+        Name = Drawing.new("Text"), HealthBg = Drawing.new("Square"),
+        HealthBar = Drawing.new("Square"), Distance = Drawing.new("Text"),
+        Tracer = Drawing.new("Line")
+    }
+    components.BoxOutline.Thickness = 3
+    components.BoxOutline.Color = Color3.fromRGB(0, 0, 0)
+    components.Box.Thickness = 1
+    components.Box.Color = Color3.fromRGB(255, 255, 255)
+    components.Name.Size = 14; components.Name.Center = true; components.Name.Outline = true; components.Name.Color = Color3.fromRGB(255, 255, 255)
+    components.HealthBg.Filled = true; components.HealthBg.Color = Color3.fromRGB(0, 0, 0)
+    components.HealthBar.Filled = true; components.HealthBar.Color = Color3.fromRGB(0, 255, 0)
+    components.Distance.Size = 12; components.Distance.Center = true; components.Distance.Outline = true; components.Distance.Color = Color3.fromRGB(200, 200, 200)
+    components.Tracer.Thickness = 1; components.Tracer.Color = Color3.fromRGB(255, 255, 255)
+    ESP_Storage[plr] = components
 end
 
+-- ========== ระบบ Item ESP แบบ Real-time ==========
 local function GetPlayerInventoryText(player)
     local items = {}
+    
     local backpack = player:FindFirstChild("Backpack")
     if backpack then
-        local count = 0
         for _, item in ipairs(backpack:GetChildren()) do
             if item:IsA("Tool") and not isBlacklisted(item.Name) then
                 table.insert(items, item.Name)
-                count = count + 1
-                if count >= 3 then break end
             end
         end
     end
+
     local character = player.Character
     if character then
         for _, item in ipairs(character:GetChildren()) do
@@ -306,15 +271,22 @@ local function GetPlayerInventoryText(player)
             end
         end
     end
-    if #items > 0 then return table.concat(items, ", ") end
+
+    if #items > 0 then
+        return table.concat(items, ", ")
+    end
     return ""
 end
 
 local function UpdateItemESP(player)
     if not ESP_Settings.Enabled or not ESP_Settings.ItemESP then
-        if ItemESP_Storage[player] then ItemESP_Storage[player]:Destroy(); ItemESP_Storage[player] = nil end
+        if ItemESP_Storage[player] then
+            ItemESP_Storage[player]:Destroy()
+            ItemESP_Storage[player] = nil
+        end
         return
     end
+
     local character = player.Character
     if not character then return end
     local root = character:FindFirstChild("HumanoidRootPart")
@@ -323,6 +295,7 @@ local function UpdateItemESP(player)
     local gui = ItemESP_Storage[player]
     if not gui or gui.Parent ~= root then
         if gui then gui:Destroy() end
+        
         gui = Instance.new("BillboardGui")
         gui.Name = "InventoryESP"
         gui.Size = UDim2.new(0, 200, 0, 20)
@@ -335,6 +308,7 @@ local function UpdateItemESP(player)
         label.BackgroundTransparency = 1
         label.TextColor3 = Color3.fromRGB(0, 255, 127)
         label.TextStrokeTransparency = 0.3
+        label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
         label.TextSize = 10
         label.TextYAlignment = Enum.TextYAlignment.Center
         label.Parent = gui
@@ -345,17 +319,32 @@ local function UpdateItemESP(player)
     end
 
     local label = gui:FindFirstChild("ItemLabel")
-    if label then label.Text = GetPlayerInventoryText(player) end
+    if label then
+        label.Text = GetPlayerInventoryText(player)
+    end
 end
 
--- RenderStepped Update
+-- RenderStepped Update (Snapline & ESP)
 RunService.RenderStepped:Connect(function()
     if Settings.Enabled then
         FOVCircle.Position = GetAimReference()
         FOVCircle.Radius = Settings.FOV
         FOVCircle.Visible = true
+
+        if Settings.ShowSnapline then
+            local target = GetClosestAimPart()
+            if target then
+                local pos, onScreen = Camera:WorldToViewportPoint(target.Position)
+                if onScreen then
+                    Snapline.From = GetAimReference()
+                    Snapline.To = Vector2.new(pos.X, pos.Y)
+                    Snapline.Visible = true
+                else Snapline.Visible = false end
+            else Snapline.Visible = false end
+        else Snapline.Visible = false end
     else
         FOVCircle.Visible = false
+        Snapline.Visible = false
     end
 
     if not ESP_Settings.Enabled then
@@ -365,62 +354,61 @@ RunService.RenderStepped:Connect(function()
 
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr == LocalPlayer then continue end
+        if not ESP_Storage[plr] then CreateESP(plr) end
+
+        UpdateItemESP(plr)
+
+        local esp = ESP_Storage[plr]
         local char = plr.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
-        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso"))
 
         if char and hum and hum.Health > 0 and root then
-            if not ESP_Storage[plr] then CreatePlayerESP(plr) end
+            local pos, onScreen = Camera:WorldToViewportPoint(root.Position)
+            if onScreen and pos.Z > 0 then
+                local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                local dist = myRoot and (myRoot.Position - root.Position).Magnitude or 0
+                local headPos = Camera:WorldToViewportPoint(root.Position + Vector3.new(0, 3, 0))
+                local legPos = Camera:WorldToViewportPoint(root.Position - Vector3.new(0, 3.5, 0))
+                local height = math.abs(headPos.Y - legPos.Y)
+                local width = height / 1.8
 
-            local gui = ESP_Storage[plr]
-            if gui and gui.Parent then
-                local boxFrame = gui:FindFirstChild("BoxFrame")
-                local nameLabel = gui:FindFirstChild("NameLabel")
-                local distLabel = gui:FindFirstChild("DistLabel")
-                local healthBg = gui:FindFirstChild("HealthBg")
-                local healthBar = healthBg and healthBg:FindFirstChild("HealthBar")
+                if ESP_Settings.Box then
+                    esp.BoxOutline.Size = Vector2.new(width, height); esp.BoxOutline.Position = Vector2.new(pos.X - width / 2, pos.Y - height / 2); esp.BoxOutline.Visible = true
+                    esp.Box.Size = Vector2.new(width, height); esp.Box.Position = Vector2.new(pos.X - width / 2, pos.Y - height / 2); esp.Box.Visible = true
+                else esp.BoxOutline.Visible = false; esp.Box.Visible = false end
 
-                if boxFrame then boxFrame.Visible = ESP_Settings.Box end
-                if nameLabel then
-                    nameLabel.Visible = ESP_Settings.Name
-                    nameLabel.Text = plr.Name
-                end
-                if distLabel then
-                    distLabel.Visible = ESP_Settings.Distance
-                    local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-                    if myRoot then
-                        local dist = (myRoot.Position - root.Position).Magnitude
-                        distLabel.Text = string.format("%.0fm", dist)
-                    end
-                end
-                if healthBg and healthBar then
-                    healthBg.Visible = ESP_Settings.Health
+                if ESP_Settings.Name then
+                    esp.Name.Text = plr.Name; esp.Name.Position = Vector2.new(pos.X, (pos.Y - height / 2) - 16); esp.Name.Visible = true
+                else esp.Name.Visible = false end
+
+                if ESP_Settings.Health then
                     local healthPercent = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
-                    healthBar.Size = UDim2.new(1, 0, healthPercent, 0)
-                    healthBar.Position = UDim2.new(0, 0, 1 - healthPercent, 0)
-                    healthBar.BackgroundColor3 = Color3.fromHSV(healthPercent * 0.3, 1, 1)
-                end
-            end
+                    local barHeight = height * healthPercent
+                    esp.HealthBg.Size = Vector2.new(4, height); esp.HealthBg.Position = Vector2.new((pos.X - width / 2) - 7, pos.Y - height / 2); esp.HealthBg.Visible = true
+                    esp.HealthBar.Size = Vector2.new(2, barHeight); esp.HealthBar.Position = Vector2.new((pos.X - width / 2) - 6, (pos.Y + height / 2) - barHeight); esp.HealthBar.Color = Color3.fromHSV(healthPercent * 0.3, 1, 1); esp.HealthBar.Visible = true
+                else esp.HealthBg.Visible = false; esp.HealthBar.Visible = false end
 
-            UpdateItemESP(plr)
+                if ESP_Settings.Distance then
+                    esp.Distance.Text = string.format("%.0fm", dist); esp.Distance.Position = Vector2.new(pos.X, (pos.Y + height / 2) + 2); esp.Distance.Visible = true
+                else esp.Distance.Visible = false end
 
-            if ESP_Settings.Highlight then
-                if not Highlight_Storage[plr] or Highlight_Storage[plr].Parent ~= char then
-                    if Highlight_Storage[plr] then Highlight_Storage[plr]:Destroy() end
-                    local hl = Instance.new("Highlight")
-                    hl.Adornee = char
-                    hl.FillColor = Color3.fromRGB(255, 0, 0)
-                    hl.OutlineColor = Color3.fromRGB(255, 255, 255)
-                    hl.FillTransparency = 0.5
-                    hl.Parent = char
-                    Highlight_Storage[plr] = hl
-                end
-            elseif Highlight_Storage[plr] then
-                Highlight_Storage[plr]:Destroy()
-                Highlight_Storage[plr] = nil
-            end
+                if ESP_Settings.Tracer then
+                    esp.Tracer.From = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y); esp.Tracer.To = Vector2.new(pos.X, pos.Y); esp.Tracer.Visible = true
+                else esp.Tracer.Visible = false end
+
+                if ESP_Settings.Highlight then
+                    if not Highlight_Storage[plr] or Highlight_Storage[plr].Parent ~= char then
+                        if Highlight_Storage[plr] then Highlight_Storage[plr]:Destroy() end
+                        local hl = Instance.new("Highlight")
+                        hl.Adornee = char; hl.FillColor = Color3.fromRGB(255, 0, 0); hl.OutlineColor = Color3.fromRGB(255, 255, 255); hl.FillTransparency = 0.5; hl.Parent = char
+                        Highlight_Storage[plr] = hl
+                    end
+                elseif Highlight_Storage[plr] then Highlight_Storage[plr]:Destroy(); Highlight_Storage[plr] = nil end
+            else for _, draw in pairs(esp) do draw.Visible = false end end
         else
-            RemoveESP(plr)
+            for _, draw in pairs(esp) do draw.Visible = false end
+            if Highlight_Storage[plr] then Highlight_Storage[plr]:Destroy(); Highlight_Storage[plr] = nil end
         end
     end
 end)
@@ -599,6 +587,7 @@ local function GetClosestPlasterPrompt()
     return closestPrompt
 end
 
+-- ========== Logic สำหรับ Delivery Farm ==========
 local function autoInteractNear(part)
     local character = LocalPlayer.Character
     if not character or not character:FindFirstChild("HumanoidRootPart") then return end
@@ -628,7 +617,13 @@ local function legitWalkTo(targetPos)
     local root = character:FindFirstChild("HumanoidRootPart")
     if not humanoid or not root then return end
 
-    local path = PathfindingService:CreatePath({ AgentRadius = 3, AgentHeight = 6, AgentCanJump = true })
+    local path = PathfindingService:CreatePath({
+        AgentRadius = 3,
+        AgentHeight = 6,
+        AgentCanJump = true,
+        AgentJumpHeight = 8,
+        AgentMaxSlope = 45
+    })
     local successPath = pcall(function() path:ComputeAsync(root.Position, targetPos) end)
 
     if successPath and path.Status == Enum.PathStatus.Success then
@@ -636,15 +631,25 @@ local function legitWalkTo(targetPos)
         for _, waypoint in ipairs(waypoints) do
             if not AutoDeliveryEnabled then break end
             if (root.Position - targetPos).Magnitude <= 4 then break end
-            if waypoint.Action == Enum.PathWaypointAction.Jump then humanoid.Jump = true end
+            if waypoint.Action == Enum.PathWaypointAction.Jump then
+                humanoid.Jump = true
+            end
             humanoid:MoveTo(waypoint.Position)
+
             local reached = false
             local timeout = tick() + 2.5
             while tick() < timeout and AutoDeliveryEnabled do
-                if (root.Position - waypoint.Position).Magnitude <= 3.5 then reached = true; break end
+                if (root.Position - waypoint.Position).Magnitude <= 3.5 then
+                    reached = true
+                    break
+                end
                 task.wait(0.05)
             end
-            if not reached then humanoid.Jump = true; break end
+
+            if not reached then
+                humanoid.Jump = true
+                break
+            end
         end
     else
         humanoid:MoveTo(targetPos)
@@ -736,6 +741,7 @@ task.spawn(function()
     end
 end)
 
+-- Loop สำหรับ Delivery Farm
 task.spawn(function()
     while true do
         task.wait(0.3)
@@ -789,29 +795,35 @@ CombatTab:Dropdown({Title = "Aim Part", Values = {"Head", "HumanoidRootPart"}, C
 CombatTab:Toggle({Title = "Team Check", Callback = function(v) Settings.TeamCheck = v end})
 CombatTab:Toggle({Title = "Ignore Friends", Default = true, Callback = function(v) Settings.IgnoreFriends = v end})
 
+-- ฟังก์ชันดึงรายชื่อผู้เล่นทั้งหมดในเซิร์ฟเวอร์แบบ Real-time
 local function GetPlayerList()
     local names = {}
     for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer then table.insert(names, plr.Name) end
+        if plr ~= LocalPlayer then 
+            table.insert(names, plr.Name) 
+        end
     end
     return names
 end
 
 local BlacklistDropdown = CombatTab:Dropdown({
     Title = "Ignore Selected Players",
-    Desc = "เลือกผู้เล่นที่ไม่ต้องการให้ล็อกใส่",
+    Desc = "เลือกผู้เล่นที่ไม่ต้องการให้ล็อกใส่ (อัปเดตอัตโนมัติ)",
     Multi = true,
     Values = GetPlayerList(),
     Callback = function(selected)
         IgnoredPlayers = {}
         if typeof(selected) == "table" then
             for name, isSelected in pairs(selected) do
-                if isSelected then IgnoredPlayers[name] = true end
+                if isSelected then 
+                    IgnoredPlayers[name] = true 
+                end
             end
         end
     end
 })
 
+-- ฟังก์ชันสำหรับสั่งให้ Dropdown รีเฟรชรายการผู้เล่นแบบ Real-time
 local function UpdateDropdownList()
     if BlacklistDropdown then
         local newList = GetPlayerList()
@@ -825,13 +837,17 @@ local function UpdateDropdownList()
     end
 end
 
-Players.PlayerAdded:Connect(function()
+-- เมื่อมีคนเข้าหรือออก ให้ทำคำสั่งอัปเดต Dropdown ทันที
+Players.PlayerAdded:Connect(function(player)
     task.wait(0.5)
     UpdateDropdownList()
 end)
 
 Players.PlayerRemoving:Connect(function(player)
-    if IgnoredPlayers[player.Name] then IgnoredPlayers[player.Name] = nil end
+    -- ลบชื่อคนที่ออกจากเซิร์ฟออกจาก IgnoredPlayers
+    if IgnoredPlayers[player.Name] then
+        IgnoredPlayers[player.Name] = nil
+    end
     task.wait(0.5)
     UpdateDropdownList()
 end)
@@ -841,22 +857,25 @@ VisualTab:Toggle({
     Title = "Enable Master ESP", 
     Callback = function(v) 
         ESP_Settings.Enabled = v 
-        if not v then ClearAllESP() end
+        if not v then
+            ClearAllESP()
+        end
     end
 })
-VisualTab:Toggle({Title = "Item ESP Under Feet", Callback = function(v) ESP_Settings.ItemESP = v end})
+VisualTab:Toggle({Title = "Item ESP Under Feet (ดูไอเท็มใต้เท้า)", Callback = function(v) ESP_Settings.ItemESP = v end})
 VisualTab:Toggle({Title = "Box ESP", Callback = function(v) ESP_Settings.Box = v end})
 VisualTab:Toggle({Title = "Name ESP", Callback = function(v) ESP_Settings.Name = v end})
 VisualTab:Toggle({Title = "Health Bar ESP", Callback = function(v) ESP_Settings.Health = v end})
 VisualTab:Toggle({Title = "Distance ESP", Callback = function(v) ESP_Settings.Distance = v end})
+VisualTab:Toggle({Title = "Tracer Line ESP", Callback = function(v) ESP_Settings.Tracer = v end})
 VisualTab:Toggle({Title = "Chams Highlight ESP", Callback = function(v) ESP_Settings.Highlight = v end})
 
 -- Auto Farm UI
-FarmTab:Toggle({Title = "Auto Delivery Farm", Callback = function(v) AutoDeliveryEnabled = v end})
+FarmTab:Toggle({Title = "Auto Delivery Farm (รับ-ส่งงานเดินบนพื้น)", Callback = function(v) AutoDeliveryEnabled = v end})
 FarmTab:Toggle({Title = "Auto Farm Cement (จกปูน)", Callback = function(v) AutoFarmEnabled = v end})
 FarmTab:Toggle({Title = "Auto Farm Computer (ฟาร์มคอม)", Callback = function(v) AutoComputerEnabled = v end})
 FarmTab:Toggle({Title = "Auto Plastering Farm (ฉาบปูน)", Callback = function(v) AutoPlasterEnabled = v end})
-FarmTab:Toggle({Title = "Speed Walk 22", Callback = function(v) 
+FarmTab:Toggle({Title = "Speed Walk 22 (ความเร็วเดิน)", Callback = function(v) 
     SpeedEnabled = v 
     if not v and LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") then
         LocalPlayer.Character.Humanoid.WalkSpeed = 16
